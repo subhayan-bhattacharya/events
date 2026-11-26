@@ -9,6 +9,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/subhayan-bhattacharya/events/api/internal/auth"
+	"github.com/subhayan-bhattacharya/events/api/internal/db"
 	"github.com/subhayan-bhattacharya/events/api/internal/postgres"
 )
 
@@ -54,6 +56,13 @@ func main() {
 	}
 	defer pool.Close()
 	mux := http.NewServeMux()
+	queries := db.New(pool)
+	authRepo := auth.NewSessionRepository(queries)
+	authService := auth.NewService(authRepo)
+	err = registerDevRoutes(mux, authService)
+	if err != nil {
+		log.Fatal(err)
+	}
 	mux.HandleFunc("GET /api/healthz", healthHandler(pool))
 
 	// 3. Define the server configuration

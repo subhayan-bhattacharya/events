@@ -1,23 +1,30 @@
 # RESUME: ticket-05-dev-login (teaching session notes)
 
-Last updated: 2026-11-18 (session 5). Supersedes the earlier notes.
+Last updated: 2026-11-26 (session 6). Supersedes the earlier notes.
 
 ## Plan
-`docs/plans/ticket-05-dev-login.md`. Focus from user: Point 3 next (dev-only HTTP handler in Point 2 is complete and verified).
+`docs/plans/ticket-05-dev-login.md`. Points 1, 2, 3, and the Point 4 end-to-end PostgreSQL integration test are complete and verified.
 Map rules: the user writes all Go code and >90% of tests; agent explains, reviews, verifies, proposes tests. Agent replies in the map are meant to be short (the teach-plan skill allows longer teaching text).
 
 ## Current position
-Point 2 complete and verified (2026-11-17). Next up: **Point 3 — Configuration, construction, and route gates** (`api/cmd/api/main.go`, paired `dev` and `!dev` route-registration files in `api/cmd/api/`, and `.env.example`).
-Three minor non-blocking doc-comment nits remain in `api/internal/auth/service.go` and `api/internal/httpapi/`: (a) `auth.DevLoginService` comment still says "declared here, by its consumer" and mentions `*auth.Service`; (b) exported `DevLoginHandler` in `devlogin.go` has no doc comment; (c) package doc comment `// Package httpapi ...` sits in `dev`-tagged `devlogin.go` rather than untagged `origin.go`.
+Points 1–3 and the Point 4 end-to-end integration test (`TestDevLoginEndToEndIntegration` in `api/cmd/api/devroutes_dev_test.go`) are complete and verified (2026-11-26).
+Next up when resuming:
+1. Optional live browser verification of `POST /api/auth/dev-login` at `localhost:8080` (checking that the target browser accepts the `Secure` `__Host-session` cookie on localhost and sends it on subsequent requests).
+2. Remaining Ticket 05 work: session authentication middleware (`__Host-session` cookie -> SHA-256 hash -> `AuthenticateSession` -> 401 on missing/unknown/expired/idle-expired), D31 exact `Origin` check on mutating authenticated routes, logout handler (`DeleteSession` + clear cookie), and focused unit/integration tests.
 
-## Done (verified 2026-11-17)
+## Done (verified 2026-11-26)
 - Point 1 complete: `DevLogin` + `DevUserConfig` in `api/internal/auth/service.go`; fake-repo unit tests in `service_test.go`; Postgres integration tests in `repository_test.go` (migrations embedded via `api/db/migrations/embed.go`, `testdb.StartMigrated`). Commits 8efd33e..edd8c79.
-- Point 2 complete:
-  - `api/internal/httpapi/origin.go` (untagged, `package httpapi`): `requireOrigin(allowed string) func(http.Handler) http.Handler` enforcing exact `Origin` match (D31) and rejecting empty header/allowed values with 403 before calling `next`.
+- Point 2 complete (commit 89479ae):
+  - `api/internal/httpapi/origin.go` (untagged, `package httpapi`): `requireOrigin(allowed string) func(http.Handler) http.Handler`.
   - `api/internal/httpapi/origin_test.go` (untagged, `package httpapi`): 12-case table-driven `TestRequireOrigin`.
-  - `api/internal/httpapi/devlogin.go` (`//go:build dev`, `package httpapi`): `hasPayload` (rejecting non-empty bodies including chunked/unknown-length with 1-byte probe) and `DevLoginHandler(service auth.DevLoginService, devUserDetails auth.DevUserConfig) http.Handler` (wrapped with `requireOrigin("http://localhost:8080")`, returns 400 on payload/read error, 500 on service failure with no cookie, or sets `__Host-session` cookie with `Secure`, `HttpOnly`, `SameSite=Lax`, `Path="/"`, no `Domain`, `Expires: tokenData.Expiration` and writes 204).
-  - `api/internal/httpapi/devlogin_test.go` (`//go:build dev`, `package httpapi_test`): 6 black-box handler unit tests covering 204 + cookie attributes, 403 Origin check before service call, 400 non-empty body (known and unknown length), 204 empty unknown-length body, 400 body read error, and 500 service error without cookie.
-- Evidence: `gofmt -l .` clean; `go build ./...`, `go build -tags dev ./...`, `go vet ./...`, `go vet -tags dev ./...`, `go test -short ./...`, and `go test -short -tags dev ./...` all pass.
+  - `api/internal/httpapi/devlogin.go` (`//go:build dev`, `package httpapi`): `hasPayload` and `DevLoginHandler`.
+  - `api/internal/httpapi/devlogin_test.go` (`//go:build dev`, `package httpapi_test`): 6 black-box handler unit tests.
+- Point 3 & Point 4 integration test complete:
+  - `api/cmd/api/main.go`: constructs `db.New(pool)`, `auth.NewSessionRepository(queries)`, `auth.NewService(authRepo)`, and calls `registerDevRoutes(mux, authService)`.
+  - `api/cmd/api/devroutes_nodev.go` (`//go:build !dev`) & `api/cmd/api/devroutes_nodev_test.go` (`//go:build !dev`): no-op `registerDevRoutes`; `TestRegisterDevRoutesNoDev` verifies `POST /api/auth/dev-login` returns 404.
+  - `api/cmd/api/devroutes_dev.go` (`//go:build dev`) & `api/cmd/api/devroutes_dev_test.go` (`//go:build dev`): validates `APP_ENV == "development"`, non-empty `DEV_USER_EMAIL`, `DEV_USER_NAME`, `DEV_USER_TIME_ZONE`, and `time.LoadLocation(devUserTimeZone)`, then registers `POST /api/auth/dev-login`. Tested by `TestRegisterDevRoutesSuccess`, `TestRegisterDevRoutesValidationErrors` (6 cases), and `TestDevLoginEndToEndIntegration` (migrated PostgreSQL 17 testcontainer, repeat login user ID reuse + 2 session rows + SHA-256 hash verification).
+  - `.env.example`: documents `APP_ENV`, `DEV_USER_EMAIL`, `DEV_USER_NAME`, `DEV_USER_TIME_ZONE`.
+- Evidence: `gofmt -l api` clean; `go build ./...`, `go build -tags dev ./...`, `go vet ./...`, `go vet -tags dev ./...`, `go test -short ./...`, `go test -short -tags dev ./...`, `go test ./...`, and `go test -tags dev ./...` all pass.
 
 ## Approved outline for point 2 (all steps not started unless noted)
 1. Package and seam: `api/internal/httpapi/`, dev-tagged file (`//go:build dev`), small consumer-side interface with one method `DevLogin(ctx, auth.DevUserConfig) (auth.TokenData, error)`, constructor taking service + `auth.DevUserConfig` + allowed origin, returning `http.Handler`.

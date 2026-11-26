@@ -98,3 +98,18 @@ D4, D23, D28, D30
   `devlogin_test.go`). `gofmt`, `go build`, `go vet`, and `go test -short` pass both with
   and without `-tags dev`. Next is point 3: startup config validation and `dev` / `!dev`
   route registration in `api/cmd/api/` plus `.env.example` placeholders.
+- On 2026-11-26, Point 3 (`api/cmd/api/main.go`, `devroutes_dev.go`, `devroutes_nodev.go`,
+  `devroutes_dev_test.go`, `devroutes_nodev_test.go`, and `.env.example`) and the Point 4
+  end-to-end PostgreSQL integration test (`TestDevLoginEndToEndIntegration`) were completed
+  and verified. In non-`dev` builds, `registerDevRoutes` is a no-op and `POST /api/auth/dev-login`
+  returns `404 Not Found`. In `-tags dev` builds, `registerDevRoutes` validates
+  `APP_ENV=development`, non-empty `DEV_USER_EMAIL`, `DEV_USER_NAME`, and `DEV_USER_TIME_ZONE`,
+  and IANA time zone resolution via `time.LoadLocation` before wiring `httpapi.DevLoginHandler`.
+  The end-to-end integration test exercises `registerDevRoutes` → `DevLoginHandler` →
+  `auth.Service` → `auth.SessionRepository` against a migrated PostgreSQL 17 testcontainer,
+  verifying `204 No Content`, `__Host-session` cookie attributes, SHA-256 hash persistence
+  (and absence of raw token bytes in `sessions`), and repeat login reusing the same user UUID
+  while inserting a second session row. `gofmt`, `go build`, `go vet`, `go test -short`, and
+  full `go test` (with Docker) pass both with and without `-tags dev`. Remaining for ticket 05:
+  live browser check of the `Secure` `__Host-session` cookie on `localhost:8080`, session
+  authentication middleware, D31 Origin enforcement on authenticated mutations, and logout.

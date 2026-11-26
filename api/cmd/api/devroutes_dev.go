@@ -1,0 +1,45 @@
+//go:build dev
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/subhayan-bhattacharya/events/api/internal/auth"
+	"github.com/subhayan-bhattacharya/events/api/internal/httpapi"
+)
+
+func registerDevRoutes(
+	mux *http.ServeMux,
+	authService auth.DevLoginService,
+) error {
+	appEnv := os.Getenv("APP_ENV")
+	if appEnv != "development" {
+		return errors.New("dev build requires development as app env")
+	}
+	devUserEmail := os.Getenv("DEV_USER_EMAIL")
+	devUserName := os.Getenv("DEV_USER_NAME")
+	devUserTimeZone := os.Getenv("DEV_USER_TIME_ZONE")
+	if devUserEmail == "" || devUserName == "" || devUserTimeZone == "" {
+		return errors.New("email , user name and time zone is required")
+	}
+	_, err := time.LoadLocation(devUserTimeZone)
+	if err != nil {
+		return fmt.Errorf("invalid time zone %w", err)
+	}
+	devUserConfig := auth.DevUserConfig{
+		Email:       devUserEmail,
+		DisplayName: devUserName,
+		TimeZone:    devUserTimeZone,
+	}
+	mux.Handle(
+		"POST /api/auth/dev-login", httpapi.DevLoginHandler(
+			authService, devUserConfig,
+		),
+	)
+	return nil
+}
