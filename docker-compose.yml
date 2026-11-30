@@ -1,13 +1,63 @@
+# Local development stack only (not used for production / Kubernetes).
+# Secrets (POSTGRES_PASSWORD) come from the git-ignored .env file.
+# Non-secret dev-login defaults can optionally be overridden in .env.
 services:
   db:
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: events
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
       - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d events"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  migrate:
+    image: golang:1.27
+    working_dir: /src
+    volumes:
+      - ./api:/src
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+    environment:
+      GOOSE_DRIVER: postgres
+      GOOSE_DBSTRING: postgres://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/events?sslmode=disable
+      GOOSE_MIGRATION_DIR: db/migrations
+    command: ["go", "tool", "goose", "up"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: golang:1.27
+    working_dir: /src
+    volumes:
+      - ./api:/src
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+    ports:
+      - "8080:8080"
+    environment:
+      DB_URL: postgres://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/events?sslmode=disable
+      APP_ENV: development
+      DEV_USER_EMAIL: ${DEV_USER_EMAIL:-dev@example.com}
+      DEV_USER_NAME: ${DEV_USER_NAME:-Local Developer}
+      DEV_USER_TIME_ZONE: ${DEV_USER_TIME_ZONE:-UTC}
+    command: ["go", "run", "-tags", "dev", "./cmd/api"]
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:
+  go-mod-cache:
+  go-build-cache:
