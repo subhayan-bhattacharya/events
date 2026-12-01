@@ -2,13 +2,30 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/subhayan-bhattacharya/events/api/internal/db"
 )
+
+// ErrInvalidSession reports that a session token hash does not match an active
+// (non-expired, non-idle) session.
+var ErrInvalidSession = errors.New("invalid session")
+
+// AuthenticatedSession holds the user profile and session expiry returned after
+// authenticating an active session.
+type AuthenticatedSession struct {
+	UserID            uuid.UUID
+	Email             string
+	DisplayName       string
+	TimeZone          string
+	PreferredCurrency string
+	ExpiresAt         time.Time
+}
 
 // TokenDetails is what is stored for a session: the hash of its token, the
 // owning user and the absolute expiry.
@@ -75,3 +92,42 @@ func (r *SessionRepository) UpsertUser(
 	}
 	return user.ID, nil
 }
+
+// AuthenticateSession looks up an active session by tokenHash at now, refreshes
+// its last_seen_at timestamp without extending expires_at, and returns the
+// owning user and session expiry. It returns ErrInvalidSession when no active
+// session matches (unknown, absolutely expired, or idle past 24 hours).
+func (r *SessionRepository) AuthenticateSession(
+	ctx context.Context, tokenHash []byte, now time.Time,
+) (AuthenticatedSession, error) {
+	row, err := r.queries.AuthenticateSession(
+		ctx, db.AuthenticateSessionParams{
+			Now: pgtype.Timestamptz{
+				Time: now, Valid: true,
+			},
+			TokenHash: tokenHash,
+		},
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return AuthenticatedSession{}, ErrInvalidSession
+		}
+		return AuthenticatedSession{}, fmt.Errorf("authenticate session: %w", err)
+	}
+
+	displayName := ""
+	if row.DisplayName.Valid {
+		displayName = row.DisplayName.String
+	}
+
+	return AuthenticatedSession{
+		UserID:            row.ID,
+		Email:             row.Email,
+		DisplayName:       displayName,
+		TimeZone:          row.TimeZone,
+		PreferredCurrency: row.PreferredCurrency,
+		ExpiresAt:         row.ExpiresAt.Time,
+	}, nil
+}
+
+var _ Repository = (*SessionRepository)(nil)

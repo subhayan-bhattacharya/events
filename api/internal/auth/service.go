@@ -19,6 +19,12 @@ type Repository interface {
 	// UpsertUser creates the user for an identity or refreshes its profile,
 	// and returns the user's ID.
 	UpsertUser(ctx context.Context, userDetails UserIdentity) (uuid.UUID, error)
+	// AuthenticateSession looks up an active session by its token hash at now,
+	// refreshes last_seen_at, and returns the authenticated session. It returns
+	// ErrInvalidSession when no active session matches.
+	AuthenticateSession(
+		ctx context.Context, tokenHash []byte, now time.Time,
+	) (AuthenticatedSession, error)
 }
 
 // DevLoginService is the part of the auth service that the dev-login handler
@@ -76,14 +82,33 @@ func newTokenDetails() (TokenData, error) {
 	return tokenDetails, nil
 }
 
+// hashSessionToken returns the SHA-256 digest of a raw session token. Both
+// session creation and authentication use this so stored and looked-up hashes
+// always match.
+func hashSessionToken(rawToken string) []byte {
+	sum := sha256.Sum256([]byte(rawToken))
+	return sum[:]
+}
+
 // Service holds the login and session rules of the auth package.
 type Service struct {
 	repository Repository
+	now        func() time.Time
 }
 
 // NewService returns a Service that persists through repository.
 func NewService(repository Repository) *Service {
-	return &Service{repository: repository}
+	return &Service{
+		repository: repository,
+		now:        time.Now,
+	}
+}
+
+func (s *Service) currentTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 // DevLogin signs in the fixed development identity (issuer "dev", subject
@@ -120,9 +145,8 @@ func (s *Service) CreateSession(
 	if err != nil {
 		return tokenDetails, err
 	}
-	tokenHash := sha256.Sum256([]byte(tokenDetails.Token))
 	repositoryTokenDetails := TokenDetails{
-		TokenHash: tokenHash[:],
+		TokenHash: hashSessionToken(tokenDetails.Token),
 		UserID:    userID,
 		ExpiresAt: tokenDetails.Expiration,
 	}
@@ -131,6 +155,20 @@ func (s *Service) CreateSession(
 		return TokenData{}, fmt.Errorf("save session: %w", err)
 	}
 	return tokenDetails, nil
+}
+
+// AuthenticateSession verifies a raw session cookie token by hashing it with
+// SHA-256 and checking for an active session at the current time. An empty
+// token returns ErrInvalidSession without querying the repository.
+func (s *Service) AuthenticateSession(
+	ctx context.Context, rawToken string,
+) (AuthenticatedSession, error) {
+	if rawToken == "" {
+		return AuthenticatedSession{}, ErrInvalidSession
+	}
+	return s.repository.AuthenticateSession(
+		ctx, hashSessionToken(rawToken), s.currentTime(),
+	)
 }
 
 var _ DevLoginService = (*Service)(nil)

@@ -29,19 +29,29 @@ type fakeRepository struct {
 	upsertErr error
 	// insertErr, if set, makes InsertSession fail with this error.
 	insertErr error
+	// authSession is the session AuthenticateSession returns on success.
+	authSession auth.AuthenticatedSession
+	// authErr, if set, makes AuthenticateSession fail with this error.
+	authErr error
 
 	// calls lists the methods called, in order ("upsert user",
-	// "insert session"), to check that upsert happens before insert and that
-	// insert is skipped when upsert fails.
+	// "insert session", "authenticate session"), to check call order and
+	// skipped calls.
 	calls []string
-	// upsertContexts and insertContexts hold the context each call received.
+	// upsertContexts, insertContexts and authContexts hold the context each
+	// call received.
 	upsertContexts []context.Context
 	insertContexts []context.Context
+	authContexts   []context.Context
 	// upsertUsers holds every identity passed to UpsertUser.
 	upsertUsers []auth.UserIdentity
 	// insertedSessions holds every session passed to InsertSession (hash,
 	// user ID, expiry; never the raw token).
 	insertedSessions []auth.TokenDetails
+	// authTokenHashes and authNow record the arguments passed to
+	// AuthenticateSession.
+	authTokenHashes [][]byte
+	authNow         []time.Time
 }
 
 // Compile-time check that fakeRepository satisfies auth.Repository. If the
@@ -73,6 +83,23 @@ func (r *fakeRepository) InsertSession(
 	r.insertContexts = append(r.insertContexts, ctx)
 	r.insertedSessions = append(r.insertedSessions, session)
 	return r.insertErr
+}
+
+// AuthenticateSession records the call and returns the scripted session or
+// error.
+func (r *fakeRepository) AuthenticateSession(
+	ctx context.Context,
+	tokenHash []byte,
+	now time.Time,
+) (auth.AuthenticatedSession, error) {
+	r.calls = append(r.calls, "authenticate session")
+	r.authContexts = append(r.authContexts, ctx)
+	r.authTokenHashes = append(r.authTokenHashes, tokenHash)
+	r.authNow = append(r.authNow, now)
+	if r.authErr != nil {
+		return auth.AuthenticatedSession{}, r.authErr
+	}
+	return r.authSession, nil
 }
 
 func TestCreateSessionReturnsRawTokenAndStoresHash(t *testing.T) {
