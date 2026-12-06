@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/subhayan-bhattacharya/events/api/internal/auth"
 	"github.com/subhayan-bhattacharya/events/api/internal/db"
+	"github.com/subhayan-bhattacharya/events/api/internal/httpapi"
 	"github.com/subhayan-bhattacharya/events/api/internal/testdb"
 )
 
@@ -312,5 +313,43 @@ func TestDevLoginEndToEndIntegration(t *testing.T) {
 	}
 	if sessionCount != 2 {
 		t.Errorf("session count for dev user after two logins = %d, want 2", sessionCount)
+	}
+
+	// Verify the cookie issued by POST /api/auth/dev-login authenticates a
+	// RequireSession-protected HTTP route on the same router.
+	var gotSession auth.AuthenticatedSession
+	mux.Handle("GET /api/protected", httpapi.RequireSession(authService)(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			session, ok := httpapi.SessionFromContext(r.Context())
+			if !ok {
+				t.Error("SessionFromContext returned ok=false inside protected route")
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			gotSession = session
+			w.WriteHeader(http.StatusOK)
+		}),
+	))
+
+	unauthReq := httptest.NewRequest(http.MethodGet, "/api/protected", nil)
+	unauthRec := httptest.NewRecorder()
+	mux.ServeHTTP(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Errorf("GET /api/protected without cookie status = %d, want %d", unauthRec.Code, http.StatusUnauthorized)
+	}
+
+	authReq := httptest.NewRequest(http.MethodGet, "/api/protected", nil)
+	authReq.AddCookie(firstCookie)
+	authRec := httptest.NewRecorder()
+	mux.ServeHTTP(authRec, authReq)
+	if authRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/protected with dev-login cookie status = %d, want %d", authRec.Code, http.StatusOK)
+	}
+	if gotSession.UserID != firstUserID ||
+		gotSession.Email != "dev@example.com" ||
+		gotSession.DisplayName != "Local Developer" ||
+		gotSession.TimeZone != "Europe/Berlin" ||
+		gotSession.PreferredCurrency != "EUR" {
+		t.Errorf("authenticated session from dev-login cookie = %+v", gotSession)
 	}
 }

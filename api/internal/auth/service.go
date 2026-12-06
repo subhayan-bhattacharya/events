@@ -67,7 +67,7 @@ func newSessionToken() (string, error) {
 
 // newTokenDetails generates a session token and sets its expiry to seven days
 // from now (the absolute session lifetime).
-func newTokenDetails() (TokenData, error) {
+func newTokenDetails(now time.Time) (TokenData, error) {
 	var tokenDetails TokenData
 	token, err := newSessionToken()
 	if err != nil {
@@ -76,7 +76,7 @@ func newTokenDetails() (TokenData, error) {
 			err,
 		)
 	}
-	expiresAt := time.Now().Add(7 * 24 * time.Hour)
+	expiresAt := now.Add(7 * 24 * time.Hour)
 	tokenDetails.Token = token
 	tokenDetails.Expiration = expiresAt
 	return tokenDetails, nil
@@ -96,11 +96,22 @@ type Service struct {
 	now        func() time.Time
 }
 
-// NewService returns a Service that persists through repository.
+// NewService returns a Service that persists through repository and reads wall
+// time from time.Now.
 func NewService(repository Repository) *Service {
+	return NewServiceWithClock(repository, time.Now)
+}
+
+// NewServiceWithClock returns a Service using now as its clock (defaulting to
+// time.Now if nil). Tests can supply a controllable clock to exercise session
+// expiry and idle timeout boundaries without waiting.
+func NewServiceWithClock(repository Repository, now func() time.Time) *Service {
+	if now == nil {
+		now = time.Now
+	}
 	return &Service{
 		repository: repository,
-		now:        time.Now,
+		now:        now,
 	}
 }
 
@@ -141,7 +152,7 @@ func (s *Service) DevLogin(
 func (s *Service) CreateSession(
 	ctx context.Context, userID uuid.UUID,
 ) (TokenData, error) {
-	tokenDetails, err := newTokenDetails()
+	tokenDetails, err := newTokenDetails(s.currentTime())
 	if err != nil {
 		return tokenDetails, err
 	}

@@ -15,7 +15,7 @@ The system treats events as historical facts rather than storing only the latest
 
 ## Current status
 
-The project is in its early backend phase. The Go API skeleton, PostgreSQL connection, health endpoint, local database setup, and container-based integration test foundation exist. Users, sessions, migrations, and the feature APIs are still to be built.
+The Go backend provides a PostgreSQL-backed health check and dev login with server-side sessions. [Current architecture and data flow](docs/architecture.md).
 
 The frontend is a separate future application; its framework has not been selected.
 

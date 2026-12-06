@@ -68,7 +68,7 @@ func DevLoginHandler(
 				}
 				http.SetCookie(
 					w, &http.Cookie{
-						Name:     "__Host-session",
+						Name:     sessionCookieName,
 						Value:    tokenData.Token,
 						Path:     "/",
 						Domain:   "",
