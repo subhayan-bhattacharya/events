@@ -130,4 +130,15 @@ func (r *SessionRepository) AuthenticateSession(
 	}, nil
 }
 
+// DeleteSession removes the session matching tokenHash, if one exists.
+// Deleting an already missing session succeeds without error.
+func (r *SessionRepository) DeleteSession(
+	ctx context.Context, tokenHash []byte,
+) error {
+	if err := r.queries.DeleteSession(ctx, tokenHash); err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	return nil
+}
+
 var _ Repository = (*SessionRepository)(nil)

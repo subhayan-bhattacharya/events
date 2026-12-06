@@ -33,16 +33,19 @@ type fakeRepository struct {
 	authSession auth.AuthenticatedSession
 	// authErr, if set, makes AuthenticateSession fail with this error.
 	authErr error
+	// deleteErr, if set, makes DeleteSession fail with this error.
+	deleteErr error
 
 	// calls lists the methods called, in order ("upsert user",
-	// "insert session", "authenticate session"), to check call order and
-	// skipped calls.
+	// "insert session", "authenticate session", "delete session"), to check
+	// call order and skipped calls.
 	calls []string
-	// upsertContexts, insertContexts and authContexts hold the context each
-	// call received.
+	// upsertContexts, insertContexts, authContexts and deleteContexts hold the
+	// context each call received.
 	upsertContexts []context.Context
 	insertContexts []context.Context
 	authContexts   []context.Context
+	deleteContexts []context.Context
 	// upsertUsers holds every identity passed to UpsertUser.
 	upsertUsers []auth.UserIdentity
 	// insertedSessions holds every session passed to InsertSession (hash,
@@ -52,6 +55,8 @@ type fakeRepository struct {
 	// AuthenticateSession.
 	authTokenHashes [][]byte
 	authNow         []time.Time
+	// deleteTokenHashes records the token hashes passed to DeleteSession.
+	deleteTokenHashes [][]byte
 }
 
 // Compile-time check that fakeRepository satisfies auth.Repository. If the
@@ -100,6 +105,17 @@ func (r *fakeRepository) AuthenticateSession(
 		return auth.AuthenticatedSession{}, r.authErr
 	}
 	return r.authSession, nil
+}
+
+// DeleteSession records the call and returns the scripted error.
+func (r *fakeRepository) DeleteSession(
+	ctx context.Context,
+	tokenHash []byte,
+) error {
+	r.calls = append(r.calls, "delete session")
+	r.deleteContexts = append(r.deleteContexts, ctx)
+	r.deleteTokenHashes = append(r.deleteTokenHashes, tokenHash)
+	return r.deleteErr
 }
 
 func TestCreateSessionReturnsRawTokenAndStoresHash(t *testing.T) {
@@ -311,5 +327,62 @@ func TestDevLoginReturnsNoTokenWhenSessionInsertFails(t *testing.T) {
 	}
 	if got := len(repository.insertedSessions); got != 1 {
 		t.Errorf("insert attempts: got %d, want 1", got)
+	}
+}
+
+func TestLogoutHashesRawTokenAndDeletesSession(t *testing.T) {
+	repository := &fakeRepository{}
+	service := auth.NewService(repository)
+	ctx := context.Background()
+	rawToken := "raw-session-token-to-revoke"
+
+	if err := service.Logout(ctx, rawToken); err != nil {
+		t.Fatalf("logout: %v", err)
+	}
+
+	wantCalls := []string{"delete session"}
+	if !slices.Equal(repository.calls, wantCalls) {
+		t.Fatalf("repository calls: got %v, want %v", repository.calls, wantCalls)
+	}
+	if got := len(repository.deleteContexts); got != 1 {
+		t.Fatalf("delete contexts: got %d, want 1", got)
+	}
+	if repository.deleteContexts[0] != ctx {
+		t.Error("delete session did not receive the caller context")
+	}
+
+	wantHash := sha256.Sum256([]byte(rawToken))
+	if got := repository.deleteTokenHashes[0]; !bytes.Equal(got, wantHash[:]) {
+		t.Errorf("deleted token hash: got %x, want %x", got, wantHash)
+	}
+	if bytes.Equal(repository.deleteTokenHashes[0], []byte(rawToken)) {
+		t.Error("delete session received the raw token instead of its hash")
+	}
+}
+
+func TestLogoutSkipsEmptyToken(t *testing.T) {
+	repository := &fakeRepository{}
+	service := auth.NewService(repository)
+
+	if err := service.Logout(context.Background(), ""); err != nil {
+		t.Fatalf("logout with empty token: %v", err)
+	}
+	if len(repository.calls) != 0 {
+		t.Errorf("repository calls: got %v, want none", repository.calls)
+	}
+}
+
+func TestLogoutPropagatesRepositoryError(t *testing.T) {
+	deleteErr := errors.New("delete session failed")
+	repository := &fakeRepository{deleteErr: deleteErr}
+	service := auth.NewService(repository)
+
+	err := service.Logout(context.Background(), "raw-session-token")
+	if !errors.Is(err, deleteErr) {
+		t.Fatalf("logout error: got %v, want %v", err, deleteErr)
+	}
+	wantCalls := []string{"delete session"}
+	if !slices.Equal(repository.calls, wantCalls) {
+		t.Errorf("repository calls: got %v, want %v", repository.calls, wantCalls)
 	}
 }

@@ -25,6 +25,8 @@ type Repository interface {
 	AuthenticateSession(
 		ctx context.Context, tokenHash []byte, now time.Time,
 	) (AuthenticatedSession, error)
+	// DeleteSession removes the session matching tokenHash, if one exists.
+	DeleteSession(ctx context.Context, tokenHash []byte) error
 }
 
 // DevLoginService is the part of the auth service that the dev-login handler
@@ -180,6 +182,16 @@ func (s *Service) AuthenticateSession(
 	return s.repository.AuthenticateSession(
 		ctx, hashSessionToken(rawToken), s.currentTime(),
 	)
+}
+
+// Logout revokes the session for rawToken by hashing it with SHA-256 and
+// deleting the matching row. An empty token is a no-op and returns nil without
+// querying the repository. Deleting an already missing session is not an error.
+func (s *Service) Logout(ctx context.Context, rawToken string) error {
+	if rawToken == "" {
+		return nil
+	}
+	return s.repository.DeleteSession(ctx, hashSessionToken(rawToken))
 }
 
 var _ DevLoginService = (*Service)(nil)
