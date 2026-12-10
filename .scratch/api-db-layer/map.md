@@ -48,6 +48,7 @@ Docker must be running for verification. Plain-language explanations preferred.
 - [Test setup](issues/02-test-setup.md): testcontainers-go with PostgreSQL 17; one migrated container per suite and rollback transactions per repository test; integration tests skip in short mode
 - [Chunk 0: Skeleton](issues/04-skeleton.md): module builds; `GET /api/healthz` returns 200/503 from a real DB ping; config via root `.env`
 - [Dev-only login](issues/03-dev-login.md): dev-tagged route and development env gate; fixed configured identity, shared session creation; exact `http://localhost:8080` Origin accepted only in development, missing/wrong Origin rejected; production keeps D31's exact HTTPS Origin. Implementation and localhost Secure-cookie verification belong to 05.
+- [Chunk 1: Users and sessions](issues/05-users-sessions.md): `00001_users_sessions.sql` migration, sqlc auth queries, `internal/auth` service/repository (SHA-256 session hashes, 7d absolute + 24h idle policy), `internal/httpapi` `requireOrigin`, dev-tagged `DevLoginHandler`, `RequireSession`/`SessionFromContext`, and `LogoutHandler` wired in `cmd/api` (`newMux`, build-tagged `allowedOrigin`); full Docker suite and live browser `Secure` `__Host-session` cookie check on `http://localhost:8080` verified.
 
 ## Not yet specified
 

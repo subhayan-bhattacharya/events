@@ -1,7 +1,7 @@
 # Chunk 1: Users and sessions
 
 Type: task
-Status: claimed
+Status: resolved
 Blocked by: 02, 03, 04
 
 ## Question
@@ -113,3 +113,28 @@ D4, D23, D28, D30
   full `go test` (with Docker) pass both with and without `-tags dev`. Remaining for ticket 05:
   live browser check of the `Secure` `__Host-session` cookie on `localhost:8080`, session
   authentication middleware, D31 Origin enforcement on authenticated mutations, and logout.
+- On 2026-12-04 through 2026-12-10, `RequireSession` middleware (`api/internal/httpapi/session.go`,
+  `session_test.go`), `Logout` persistence/service/HTTP handler (`api/internal/auth/repository.go`,
+  `service.go`, `service_test.go`, `api/internal/httpapi/logout.go`, `logout_test.go`), and
+  route wiring in `api/cmd/api/main.go` (`newMux`, build-tagged `allowedOrigin` in
+  `devroutes_nodev.go` / `devroutes_dev.go`, plus route tests) were completed. Full uncached
+  Docker PostgreSQL 17 tests (`go test -v -count=1 ./...` and `-tags dev`), `gofmt`, `go build`,
+  and `go vet` passed with zero skips. Live Postman checks and a live browser DevTools test on
+  `http://localhost:8080` confirmed `POST /api/auth/dev-login` returns `204`, `document.cookie`
+  hides `__Host-session` (`HttpOnly`), the browser stores and sends the `Secure` `__Host-session`
+  cookie on `POST /api/auth/logout`, and logout returns `204` with the matching clearing
+  `Set-Cookie` header.
+
+## Answer
+
+Built and verified the users, sessions, dev login, session middleware, and logout layer:
+
+- **Schema & SQL:** `api/db/migrations/00001_users_sessions.sql` (embedded via `api/db/migrations/embed.go` for `testdb.StartMigrated`), `api/db/queries/auth.sql` (`UpsertUserByIdentity`, `CreateSession`, `AuthenticateSession`, `DeleteSession`), and generated sqlc bindings in `api/internal/db/`.
+- **Auth layer (`api/internal/auth/`):** `SessionRepository` and `Service` (`NewService` / `NewServiceWithClock`) handle fixed `dev`/`local` user upsert, 32-byte URL-base64 session token generation (SHA-256 hash only stored in PostgreSQL per D28), 7-day absolute + 24-hour idle session authentication (`AuthenticateSession` returning `AuthenticatedSession` or `ErrInvalidSession`), and idempotent token revocation (`Logout`).
+- **HTTP layer (`api/internal/httpapi/`):** `requireOrigin` (D31 exact `Origin` matching), dev-tagged `DevLoginHandler`, untagged `RequireSession` + `SessionFromContext` (attaching `auth.AuthenticatedSession` to request context, `401` on invalid/missing/expired sessions), and untagged `LogoutHandler` (D31 Origin check, revokes session, clears `__Host-session` with matching D30 attributes, returns `204`).
+- **Server wiring (`api/cmd/api/`):** `newMux` registers `registerDevRoutes` (`dev` build tag + `APP_ENV=development` + `DEV_USER_*` validation in `devroutes_dev.go`; no-op in `devroutes_nodev.go`), `POST /api/auth/logout` with build-tagged `allowedOrigin` (`https://events.poulomi-subhayan.click` in `!dev`, `http://localhost:8080` in `dev`), and `GET /api/healthz`.
+- **Facts for later tickets:**
+  - Protected routes wrap handlers with `httpapi.RequireSession(authService)` and read the authenticated user via `httpapi.SessionFromContext(r.Context())`.
+  - Mutating routes in `cmd/api` reuse `allowedOrigin` (production HTTPS origin in `!dev`, `http://localhost:8080` in `dev`).
+  - Future Google OIDC login (ticket 19) reuses `auth.Service.CreateSession` and `UpsertUser` with Google's issuer/subject.
+  - Browser testing confirmed `Secure` `__Host-session` works over HTTP `http://localhost:8080` without weakening cookie flags.
