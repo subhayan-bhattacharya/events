@@ -19,16 +19,25 @@ import (
 )
 
 type fakeDevLoginService struct {
-	token auth.TokenData
-	err   error
-	calls int
-	got   auth.DevUserConfig
+	token       auth.TokenData
+	err         error
+	calls       int
+	got         auth.DevUserConfig
+	logoutCalls int
+	logoutToken string
+	logoutErr   error
 }
 
 func (f *fakeDevLoginService) DevLogin(_ context.Context, cfg auth.DevUserConfig) (auth.TokenData, error) {
 	f.calls++
 	f.got = cfg
 	return f.token, f.err
+}
+
+func (f *fakeDevLoginService) Logout(_ context.Context, rawToken string) error {
+	f.logoutCalls++
+	f.logoutToken = rawToken
+	return f.logoutErr
 }
 
 func TestRegisterDevRoutesSuccess(t *testing.T) {
@@ -162,6 +171,59 @@ func TestRegisterDevRoutesValidationErrors(t *testing.T) {
 	}
 }
 
+func TestNewMuxDevLogoutAndMethods(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("DEV_USER_EMAIL", "dev@example.com")
+	t.Setenv("DEV_USER_NAME", "Local Developer")
+	t.Setenv("DEV_USER_TIME_ZONE", "Europe/Berlin")
+
+	svc := &fakeDevLoginService{}
+	mux, err := newMux(fakePinger{}, svc)
+	if err != nil {
+		t.Fatalf("newMux() error = %v, want nil", err)
+	}
+
+	// Wrong HTTP methods are rejected by ServeMux.
+	for _, path := range []string{"/api/auth/dev-login", "/api/auth/logout"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("GET %s status = %d, want %d", path, rec.Code, http.StatusMethodNotAllowed)
+		}
+	}
+
+	// Production origin is rejected in a dev-tagged build; only localhost:8080 matches.
+	prodReq := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
+	prodReq.Header.Set("Origin", "https://events.poulomi-subhayan.click")
+	prodReq.AddCookie(&http.Cookie{Name: "__Host-session", Value: "dev-token"})
+	prodRec := httptest.NewRecorder()
+	mux.ServeHTTP(prodRec, prodReq)
+	if prodRec.Code != http.StatusForbidden {
+		t.Errorf("POST /api/auth/logout with prod Origin status = %d, want %d", prodRec.Code, http.StatusForbidden)
+	}
+	if svc.logoutCalls != 0 {
+		t.Errorf("logout calls after forbidden origin = %d, want 0", svc.logoutCalls)
+	}
+
+	// Exact local dev Origin succeeds and clears the cookie.
+	localReq := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
+	localReq.Header.Set("Origin", "http://localhost:8080")
+	localReq.AddCookie(&http.Cookie{Name: "__Host-session", Value: "dev-token"})
+	localRec := httptest.NewRecorder()
+	mux.ServeHTTP(localRec, localReq)
+	if localRec.Code != http.StatusNoContent {
+		t.Fatalf("POST /api/auth/logout with localhost Origin status = %d, want %d", localRec.Code, http.StatusNoContent)
+	}
+	if svc.logoutCalls != 1 || svc.logoutToken != "dev-token" {
+		t.Errorf("logout call = (%d, %q), want (1, %q)", svc.logoutCalls, svc.logoutToken, "dev-token")
+	}
+	cookies := localRec.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != "__Host-session" || cookies[0].Value != "" || cookies[0].MaxAge >= 0 {
+		t.Errorf("clearing cookie = %+v, want empty __Host-session with MaxAge < 0", cookies)
+	}
+}
+
 func TestDevLoginEndToEndIntegration(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test requires Docker")
@@ -201,9 +263,9 @@ func TestDevLoginEndToEndIntegration(t *testing.T) {
 
 	authRepo := auth.NewSessionRepository(db.New(tx))
 	authService := auth.NewService(authRepo)
-	mux := http.NewServeMux()
-	if err := registerDevRoutes(mux, authService); err != nil {
-		t.Fatalf("registerDevRoutes() error = %v, want nil", err)
+	mux, err := newMux(database.Pool, authService)
+	if err != nil {
+		t.Fatalf("newMux() error = %v, want nil", err)
 	}
 
 	postDevLogin := func(t *testing.T) *http.Cookie {
@@ -351,5 +413,47 @@ func TestDevLoginEndToEndIntegration(t *testing.T) {
 		gotSession.TimeZone != "Europe/Berlin" ||
 		gotSession.PreferredCurrency != "EUR" {
 		t.Errorf("authenticated session from dev-login cookie = %+v", gotSession)
+	}
+
+	// Verify POST /api/auth/logout revokes only firstCookie, clears the cookie,
+	// rejects firstCookie on subsequent requests, and leaves secondCookie active.
+	logoutReq := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
+	logoutReq.Header.Set("Origin", "http://localhost:8080")
+	logoutReq.AddCookie(firstCookie)
+	logoutRec := httptest.NewRecorder()
+	mux.ServeHTTP(logoutRec, logoutReq)
+	if logoutRec.Code != http.StatusNoContent {
+		t.Fatalf("POST /api/auth/logout status = %d, want %d", logoutRec.Code, http.StatusNoContent)
+	}
+	logoutCookies := logoutRec.Result().Cookies()
+	if len(logoutCookies) != 1 || logoutCookies[0].Name != "__Host-session" || logoutCookies[0].Value != "" || logoutCookies[0].MaxAge >= 0 {
+		t.Errorf("logout clearing cookie = %+v, want empty __Host-session with MaxAge < 0", logoutCookies)
+	}
+
+	revokedReq := httptest.NewRequest(http.MethodGet, "/api/protected", nil)
+	revokedReq.AddCookie(firstCookie)
+	revokedRec := httptest.NewRecorder()
+	mux.ServeHTTP(revokedRec, revokedReq)
+	if revokedRec.Code != http.StatusUnauthorized {
+		t.Errorf("GET /api/protected with logged-out cookie status = %d, want %d", revokedRec.Code, http.StatusUnauthorized)
+	}
+
+	secondAuthReq := httptest.NewRequest(http.MethodGet, "/api/protected", nil)
+	secondAuthReq.AddCookie(secondCookie)
+	secondAuthRec := httptest.NewRecorder()
+	mux.ServeHTTP(secondAuthRec, secondAuthReq)
+	if secondAuthRec.Code != http.StatusOK {
+		t.Errorf("GET /api/protected with second cookie after first logout status = %d, want %d", secondAuthRec.Code, http.StatusOK)
+	}
+
+	if err := tx.QueryRow(
+		ctx,
+		`SELECT count(*) FROM sessions WHERE user_id = $1`,
+		firstUserID,
+	).Scan(&sessionCount); err != nil {
+		t.Fatalf("count sessions after logout: %v", err)
+	}
+	if sessionCount != 1 {
+		t.Errorf("session count after logging out one session = %d, want 1", sessionCount)
 	}
 }

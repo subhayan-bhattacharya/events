@@ -13,6 +13,11 @@ import (
 	"github.com/subhayan-bhattacharya/events/api/internal/httpapi"
 )
 
+// allowedOrigin is the exact trusted local origin accepted by mutating routes
+// in a dev-tagged build (ticket 03). registerDevRoutes ensures APP_ENV is
+// "development" before the server serves any requests.
+const allowedOrigin = "http://localhost:8080"
+
 func registerDevRoutes(
 	mux *http.ServeMux,
 	authService auth.DevLoginService,

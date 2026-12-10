@@ -11,6 +11,7 @@ import (
 
 	"github.com/subhayan-bhattacharya/events/api/internal/auth"
 	"github.com/subhayan-bhattacharya/events/api/internal/db"
+	"github.com/subhayan-bhattacharya/events/api/internal/httpapi"
 	"github.com/subhayan-bhattacharya/events/api/internal/postgres"
 )
 
@@ -20,6 +21,21 @@ type HealthResponse struct {
 
 type Pinger interface {
 	Ping(ctx context.Context) error
+}
+
+type authRoutesService interface {
+	auth.DevLoginService
+	httpapi.LogoutService
+}
+
+func newMux(pool Pinger, authService authRoutesService) (*http.ServeMux, error) {
+	mux := http.NewServeMux()
+	if err := registerDevRoutes(mux, authService); err != nil {
+		return nil, err
+	}
+	mux.Handle("POST /api/auth/logout", httpapi.LogoutHandler(authService, allowedOrigin))
+	mux.HandleFunc("GET /api/healthz", healthHandler(pool))
+	return mux, nil
 }
 
 func healthHandler(
@@ -55,15 +71,13 @@ func main() {
 		log.Fatal(err)
 	}
 	defer pool.Close()
-	mux := http.NewServeMux()
 	queries := db.New(pool)
 	authRepo := auth.NewSessionRepository(queries)
 	authService := auth.NewService(authRepo)
-	err = registerDevRoutes(mux, authService)
+	mux, err := newMux(pool, authService)
 	if err != nil {
 		log.Fatal(err)
 	}
-	mux.HandleFunc("GET /api/healthz", healthHandler(pool))
 
 	// 3. Define the server configuration
 	server := &http.Server{
