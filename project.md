@@ -65,6 +65,9 @@ Integration tests start an isolated PostgreSQL container rather than using the d
 ## Open decisions
 
 - frontend framework and implementation
-- pagination, filtering, and final API conventions
 - whether tags, attachments, and reminders carry over when an event changes type by delete-and-recreate
 - observability, production configuration, backups, CI/CD, and final Kubernetes deployment details
+
+Shared API conventions, cursor pagination, and event filters are settled in
+[ticket 06](.scratch/api-db-layer/issues/06-api-conventions.md). Basic event
+implementation, including editing and completion, is next in ticket 07.

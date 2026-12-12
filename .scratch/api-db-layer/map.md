@@ -50,13 +50,13 @@ Docker must be running for verification. Plain-language explanations preferred.
 - [Dev-only login](issues/03-dev-login.md): dev-tagged route and development env gate; fixed configured identity, shared session creation; exact `http://localhost:8080` Origin accepted only in development, missing/wrong Origin rejected; production keeps D31's exact HTTPS Origin. Implementation and localhost Secure-cookie verification belong to 05.
 - [Chunk 1: Users and sessions](issues/05-users-sessions.md): `00001_users_sessions.sql` migration, sqlc auth queries, `internal/auth` service/repository (SHA-256 session hashes, 7d absolute + 24h idle policy), `internal/httpapi` `requireOrigin`, dev-tagged `DevLoginHandler`, `RequireSession`/`SessionFromContext`, and `LogoutHandler` wired in `cmd/api` (`newMux`, build-tagged `allowedOrigin`); full Docker suite and live browser `Secure` `__Host-session` cookie check on `http://localhost:8080` verified.
 
+- [API conventions](issues/06-api-conventions.md): standard-library routing, event edit/cancel/complete routes, cursor pagination and filters, snake_case JSON, date/time formats, structured errors, status codes, validation and central Origin/session wiring accepted. Ticket 07 includes editing and completion. Unblocks 07 and 08; 16 still waits for 15.
+
 ## Not yet specified
 
 - What carries over (attachments, tags, reminders) when an event's type is changed via
   delete + re-create (plan Hole 2 / Q6, deferred by user). Likely surfaces around
   "Vacations and purchases".
-- Pagination and filtering for history/list endpoints: shape depends on the API
-  conventions decision.
 - Observability (logging format, request IDs) and configuration loading.
 - **Deployment** (in scope; grill it when the chunks reach that stage): VPS provider and
   Kubernetes flavour, container image, manifests, ingress routing `/api` (D30), TLS for

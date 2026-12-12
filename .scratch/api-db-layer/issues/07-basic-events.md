@@ -13,8 +13,11 @@ vacations, purchases and tracker entries come later.
 ## Done when
 
 - Migration creates `event_kind`, `event_status` and `life_events` per the plan; applies and rolls back cleanly
-- `event.Service` + `event.Repository` (per "Go project layout") can create, get, list, cancel and delete an event
+- `event.Service` + `event.Repository` (per "Go project layout") can create, get, list, edit, complete, cancel and delete an event
 - Endpoints follow "API conventions"; every query is scoped by `user_id`; another user's event gives 404
+- `PATCH /api/events/{id}` updates the supplied title, description, dates and optional time. Omitted fields keep their values, and event kind is fixed (D12).
+- `POST /api/events/{id}/complete` marks a planned event completed. Lifecycle checks, repeat actions, success responses, validation and JSON errors follow resolved ticket 06.
+- Optional API `starts_at` maps to the database model's `occurred_at`, with local-date validation in the user's account time zone.
 - Cancel sets `status = 'CANCELLED'`; delete is a hard delete (D22)
 - Dates come from Go in `users.time_zone`, never `CURRENT_DATE` (D10)
 
