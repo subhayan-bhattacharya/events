@@ -6,11 +6,13 @@ Blocked by: 07, 08
 
 ## Question
 
-Reminder rule schema, next-fire-time calculation, and endpoints.
+One-time reminder rules, notification endpoints, reminder targets, and create/read/stop endpoints.
+Recurrence, pause, editing, and local-calendar/DST next-fire tests move to ticket 21.
 
 ## Done when
 
-- A pure Go next-fire function passes table-driven tests: daily 09:00 across the March and October DST changes, monthly on the 31st, yearly on 29 February, computed from `first_fire_at` plus N periods
+- Migration creates `reminder_rules`, `notification_endpoints`, `reminder_targets`, and full reminder enums; applies and rolls back cleanly
+- `POST /api/events/{event_id}/reminders`, `GET /api/events/{event_id}/reminders/{id}`, and `POST /api/events/{event_id}/reminders/{id}/stop` follow "API conventions" and ticket 08
 - "Stop" sets `CANCELLED`, clears `next_fire_at`, sets `stopped_at`
 - Reminders exist only on events
 
