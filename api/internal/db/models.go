@@ -5,9 +5,115 @@
 package db
 
 import (
+	"database/sql/driver"
+	"fmt"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+type EventKind string
+
+const (
+	EventKindVACATION     EventKind = "VACATION"
+	EventKindPURCHASE     EventKind = "PURCHASE"
+	EventKindMILESTONE    EventKind = "MILESTONE"
+	EventKindTRACKERENTRY EventKind = "TRACKER_ENTRY"
+	EventKindGENERAL      EventKind = "GENERAL"
+)
+
+func (e *EventKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = EventKind(s)
+	case string:
+		*e = EventKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for EventKind: %T", src)
+	}
+	return nil
+}
+
+type NullEventKind struct {
+	EventKind EventKind
+	Valid     bool // Valid is true if EventKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullEventKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.EventKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.EventKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullEventKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.EventKind), nil
+}
+
+type EventStatus string
+
+const (
+	EventStatusPLANNED   EventStatus = "PLANNED"
+	EventStatusCOMPLETED EventStatus = "COMPLETED"
+	EventStatusCANCELLED EventStatus = "CANCELLED"
+)
+
+func (e *EventStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = EventStatus(s)
+	case string:
+		*e = EventStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for EventStatus: %T", src)
+	}
+	return nil
+}
+
+type NullEventStatus struct {
+	EventStatus EventStatus
+	Valid       bool // Valid is true if EventStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullEventStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.EventStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.EventStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullEventStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.EventStatus), nil
+}
+
+type LifeEvent struct {
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	Kind        EventKind
+	Status      EventStatus
+	Title       string
+	Description pgtype.Text
+	StartsOn    pgtype.Date
+	EndsOn      pgtype.Date
+	OccurredAt  pgtype.Timestamptz
+	TimeZone    pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
 
 type Session struct {
 	TokenHash  []byte
