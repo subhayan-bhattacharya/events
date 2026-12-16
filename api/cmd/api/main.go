@@ -11,6 +11,7 @@ import (
 
 	"github.com/subhayan-bhattacharya/events/api/internal/auth"
 	"github.com/subhayan-bhattacharya/events/api/internal/db"
+	"github.com/subhayan-bhattacharya/events/api/internal/event"
 	"github.com/subhayan-bhattacharya/events/api/internal/httpapi"
 	"github.com/subhayan-bhattacharya/events/api/internal/postgres"
 )
@@ -36,6 +37,14 @@ func newMux(pool Pinger, authService authRoutesService) (*http.ServeMux, error) 
 	mux.Handle("POST /api/auth/logout", httpapi.LogoutHandler(authService, allowedOrigin))
 	mux.HandleFunc("GET /api/healthz", healthHandler(pool))
 	return mux, nil
+}
+
+func registerEventRoutes(
+	mux *http.ServeMux,
+	authenticator httpapi.SessionAuthenticator,
+	eventService httpapi.EventService,
+) {
+	mux.Handle("GET /api/events/{id}", httpapi.RequireJSONSession(authenticator)(httpapi.GetEventHandler(eventService)))
 }
 
 func healthHandler(
@@ -78,6 +87,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	eventRepo := event.NewLifeEventRepository(queries)
+	eventService := event.NewService(eventRepo)
+	registerEventRoutes(mux, authService, eventService)
 
 	// 3. Define the server configuration
 	server := &http.Server{
