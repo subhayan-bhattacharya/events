@@ -29,12 +29,17 @@ type authRoutesService interface {
 	httpapi.LogoutService
 }
 
-func newMux(pool Pinger, authService authRoutesService) (*http.ServeMux, error) {
+func newMux(pool Pinger, authService authRoutesService) (
+	*http.ServeMux, error,
+) {
 	mux := http.NewServeMux()
 	if err := registerDevRoutes(mux, authService); err != nil {
 		return nil, err
 	}
-	mux.Handle("POST /api/auth/logout", httpapi.LogoutHandler(authService, allowedOrigin))
+	mux.Handle(
+		"POST /api/auth/logout",
+		httpapi.LogoutHandler(authService, allowedOrigin),
+	)
 	mux.HandleFunc("GET /api/healthz", healthHandler(pool))
 	return mux, nil
 }
@@ -44,7 +49,21 @@ func registerEventRoutes(
 	authenticator httpapi.SessionAuthenticator,
 	eventService httpapi.EventService,
 ) {
-	mux.Handle("GET /api/events/{id}", httpapi.RequireJSONSession(authenticator)(httpapi.GetEventHandler(eventService)))
+	mux.Handle(
+		"GET /api/events/{id}",
+		httpapi.RequireJSONSession(authenticator)(httpapi.GetEventHandler(eventService)),
+	)
+	mux.Handle(
+		"POST /api/events", httpapi.RequireJSONOrigin(allowedOrigin)(
+			httpapi.
+				RequireJSONSession(authenticator)(
+				httpapi.
+					CreateEventHandler(
+						eventService,
+					),
+			),
+		),
+	)
 }
 
 func healthHandler(

@@ -116,6 +116,48 @@ func newEventResponse(ev event.Event) EventResponse {
 	return resp
 }
 
+func CreateEventHandler(svc EventService) http.Handler {
+	return http.HandlerFunc(
+		func(writer http.ResponseWriter, request *http.Request) {
+			session, ok := SessionFromContext(request.Context())
+			if !ok {
+				writeError(
+					writer, http.StatusUnauthorized, "unauthorized",
+					"Authentication required.",
+				)
+				return
+			}
+			var req createEventRequest
+			if !decodeJSON(writer, request, &req) {
+				return
+			}
+			input, fields := parseCreateEventInput(req, session)
+			if len(fields) > 0 {
+				writeValidationError(writer, fields)
+				return
+			}
+			createdEvent, err := svc.Create(request.Context(), input)
+			if err != nil {
+				if valErr, ok := errors.AsType[*event.ValidationError](err); ok {
+					writeValidationError(writer, valErr.Fields)
+					return
+				}
+				writeError(
+					writer, http.StatusInternalServerError,
+					"internal_error",
+					"Internal server error.",
+				)
+				return
+			}
+			writeJSON(
+				writer, http.StatusCreated,
+				newEventResponse(createdEvent),
+			)
+			return
+		},
+	)
+}
+
 // GetEventHandler handles GET /api/events/{id} for an authenticated user.
 func GetEventHandler(svc EventService) http.Handler {
 	return http.HandlerFunc(

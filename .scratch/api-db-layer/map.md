@@ -52,6 +52,7 @@ Docker must be running for verification. Plain-language explanations preferred.
 
 - [API conventions](issues/06-api-conventions.md): standard-library routing, event edit/cancel/complete routes, cursor pagination and filters, snake_case JSON, date/time formats, structured errors, status codes, validation and central Origin/session wiring accepted. Unblocks 07 and 08; 16 still waits for 15.
 - [One-time Telegram reminders milestone](../../docs/plans/one-time-telegram-reminders.md): local-first build order **07 → 08 → 09 → 10 → 11 → 12 → 13**. Ticket 07 is scoped to create/get (`20` takes list/edit/complete/cancel/delete and blocks `17`); ticket 09 is scoped to one-time reminders (`21` takes recurrence/pause/edit and DST tests).
+- [Chunk 2: Basic events](issues/07-basic-events.md): `00002_life_events.sql` migration (`event_kind`, `event_status`, `life_events`), `sqlc` queries, `internal/event` repository & service (`GENERAL`/`MILESTONE`, `starts_at` local-date check in `users.time_zone`, `user_id` scoping), `POST /api/events` (`RequireJSONOrigin` + `RequireJSONSession`) and `GET /api/events/{id}` (`RequireJSONSession`) in `internal/httpapi` & `cmd/api`; full unit and Docker/PostgreSQL 17 integration suite verified.
 
 ## Not yet specified
 
