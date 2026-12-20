@@ -100,6 +100,138 @@ func (ns NullEventStatus) Value() (driver.Value, error) {
 	return string(ns.EventStatus), nil
 }
 
+type NotificationChannel string
+
+const (
+	NotificationChannelTELEGRAM NotificationChannel = "TELEGRAM"
+	NotificationChannelEMAIL    NotificationChannel = "EMAIL"
+	NotificationChannelWEBPUSH  NotificationChannel = "WEB_PUSH"
+)
+
+func (e *NotificationChannel) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = NotificationChannel(s)
+	case string:
+		*e = NotificationChannel(s)
+	default:
+		return fmt.Errorf("unsupported scan type for NotificationChannel: %T", src)
+	}
+	return nil
+}
+
+type NullNotificationChannel struct {
+	NotificationChannel NotificationChannel
+	Valid               bool // Valid is true if NotificationChannel is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullNotificationChannel) Scan(value interface{}) error {
+	if value == nil {
+		ns.NotificationChannel, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.NotificationChannel.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullNotificationChannel) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.NotificationChannel), nil
+}
+
+type RecurrenceFrequency string
+
+const (
+	RecurrenceFrequencyONCE    RecurrenceFrequency = "ONCE"
+	RecurrenceFrequencyDAILY   RecurrenceFrequency = "DAILY"
+	RecurrenceFrequencyWEEKLY  RecurrenceFrequency = "WEEKLY"
+	RecurrenceFrequencyMONTHLY RecurrenceFrequency = "MONTHLY"
+	RecurrenceFrequencyYEARLY  RecurrenceFrequency = "YEARLY"
+)
+
+func (e *RecurrenceFrequency) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = RecurrenceFrequency(s)
+	case string:
+		*e = RecurrenceFrequency(s)
+	default:
+		return fmt.Errorf("unsupported scan type for RecurrenceFrequency: %T", src)
+	}
+	return nil
+}
+
+type NullRecurrenceFrequency struct {
+	RecurrenceFrequency RecurrenceFrequency
+	Valid               bool // Valid is true if RecurrenceFrequency is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullRecurrenceFrequency) Scan(value interface{}) error {
+	if value == nil {
+		ns.RecurrenceFrequency, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.RecurrenceFrequency.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullRecurrenceFrequency) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.RecurrenceFrequency), nil
+}
+
+type ReminderStatus string
+
+const (
+	ReminderStatusACTIVE    ReminderStatus = "ACTIVE"
+	ReminderStatusPAUSED    ReminderStatus = "PAUSED"
+	ReminderStatusCOMPLETED ReminderStatus = "COMPLETED"
+	ReminderStatusCANCELLED ReminderStatus = "CANCELLED"
+)
+
+func (e *ReminderStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ReminderStatus(s)
+	case string:
+		*e = ReminderStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ReminderStatus: %T", src)
+	}
+	return nil
+}
+
+type NullReminderStatus struct {
+	ReminderStatus ReminderStatus
+	Valid          bool // Valid is true if ReminderStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullReminderStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.ReminderStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ReminderStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullReminderStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ReminderStatus), nil
+}
+
 type LifeEvent struct {
 	ID          uuid.UUID
 	UserID      uuid.UUID
@@ -113,6 +245,40 @@ type LifeEvent struct {
 	TimeZone    pgtype.Text
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+}
+
+type NotificationEndpoint struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	Channel    NotificationChannel
+	Endpoint   string
+	VerifiedAt pgtype.Timestamptz
+	Enabled    bool
+	CreatedAt  pgtype.Timestamptz
+}
+
+type ReminderRule struct {
+	ID                 uuid.UUID
+	EventID            uuid.UUID
+	Name               string
+	FirstFireAt        pgtype.Timestamptz
+	TimeZone           string
+	Frequency          RecurrenceFrequency
+	IntervalValue      int32
+	EndsAt             pgtype.Timestamptz
+	MaxOccurrences     pgtype.Int4
+	NextFireAt         pgtype.Timestamptz
+	OccurrencesCreated int32
+	Status             ReminderStatus
+	StoppedAt          pgtype.Timestamptz
+	Message            pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
+type ReminderTarget struct {
+	ReminderID uuid.UUID
+	EndpointID uuid.UUID
 }
 
 type Session struct {

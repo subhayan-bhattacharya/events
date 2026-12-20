@@ -1,7 +1,7 @@
 # Chunk 3: Reminder rules
 
 Type: task
-Status: open
+Status: claimed
 Blocked by: 07, 08
 
 ## Question
