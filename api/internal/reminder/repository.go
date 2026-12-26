@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/subhayan-bhattacharya/events/api/internal/db"
 )
 
@@ -105,17 +104,23 @@ type Repository interface {
 	) (Rule, error)
 }
 
+// DB runs queries and starts a transaction on a pool or a savepoint on a pgx.Tx.
+type DB interface {
+	db.DBTX
+	Begin(context.Context) (pgx.Tx, error)
+}
+
 type PostgresRepository struct {
 	queries *db.Queries
-	pool    *pgxpool.Pool
+	conn    DB
 }
 
 var _ Repository = (*PostgresRepository)(nil)
 
-func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
+func NewPostgresRepository(conn DB) *PostgresRepository {
 	return &PostgresRepository{
-		pool:    pool,
-		queries: db.New(pool),
+		conn:    conn,
+		queries: db.New(conn),
 	}
 }
 
@@ -158,7 +163,7 @@ func (p *PostgresRepository) GetEndPointByID(
 func (p *PostgresRepository) CreateRule(
 	ctx context.Context, ruleParams CreateRuleParams,
 ) (Rule, error) {
-	tx, err := p.pool.Begin(ctx)
+	tx, err := p.conn.Begin(ctx)
 	if err != nil {
 		return Rule{}, fmt.Errorf("could not create rule %w", err)
 	}
