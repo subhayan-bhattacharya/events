@@ -135,17 +135,47 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Rule, error) {
 		end := input.EndsAt.UTC()
 		endsAt = &end
 	}
-	return s.repo.CreateRule(ctx, CreateRuleParams{
-		EventID:     input.EventID,
-		EndPointID:  input.EndPointID,
-		Name:        input.Name,
-		Message:     input.Message,
-		FirstFireAt: fireAt,
-		NextFireAt:  fireAt,
-		TimeZone:    input.TimeZone,
-		Frequency:   input.Frequency,
-		Interval:    1,
-		Status:      StatusActive,
-		EndsAt:      endsAt,
-	})
+	return s.repo.CreateRule(
+		ctx, CreateRuleParams{
+			EventID:     input.EventID,
+			EndPointID:  input.EndPointID,
+			Name:        input.Name,
+			Message:     input.Message,
+			FirstFireAt: fireAt,
+			NextFireAt:  fireAt,
+			TimeZone:    input.TimeZone,
+			Frequency:   input.Frequency,
+			Interval:    1,
+			Status:      StatusActive,
+			EndsAt:      endsAt,
+		},
+	)
+}
+
+// Get returns the rule and its targets, or ErrReminderNotFound if the rule
+// is missing, belongs to another event, or the user does not own the event.
+func (s *Service) Get(
+	ctx context.Context, eventID, ruleID,
+	userID uuid.UUID,
+) (Rule, error) {
+	if ruleID == uuid.Nil || eventID == uuid.Nil || userID == uuid.Nil {
+		return Rule{}, ErrReminderNotFound
+	}
+	return s.repo.GetRuleByID(ctx, eventID, ruleID, userID)
+}
+
+// List returns reminders for an owned event, including cancelled events.
+// An owned event with no reminders yields an empty slice. A missing or
+// unowned event yields ErrEventNotFound.
+func (s *Service) List(
+	ctx context.Context, eventID,
+	userID uuid.UUID,
+) ([]Rule, error) {
+	if eventID == uuid.Nil || userID == uuid.Nil {
+		return nil, ErrEventNotFound
+	}
+	if _, err := s.repo.GetEventStatus(ctx, eventID, userID); err != nil {
+		return nil, err
+	}
+	return s.repo.ListRulesByEvent(ctx, eventID, userID)
 }

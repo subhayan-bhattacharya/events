@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,8 +13,8 @@ import (
 	"github.com/subhayan-bhattacharya/events/api/internal/reminder"
 )
 
-// createRepository supplies the three operations used by Service.Create.
-type createRepository struct {
+// fakeRepository models one user's event and its reminders.
+type fakeRepository struct {
 	reminder.Repository
 	eventID     uuid.UUID
 	eventOwner  uuid.UUID
@@ -22,12 +23,16 @@ type createRepository struct {
 	eventErr    error
 	endpointErr error
 	createErr   error
+	getErr      error
+	listErr     error
 	lookups     int
+	listCalls   int
 	writes      []reminder.CreateRuleParams
 	saved       reminder.Rule
+	rules       []reminder.Rule
 }
 
-func (r *createRepository) GetEventStatus(_ context.Context, eventID, userID uuid.UUID) (string, error) {
+func (r *fakeRepository) GetEventStatus(_ context.Context, eventID, userID uuid.UUID) (string, error) {
 	r.lookups++
 	if eventID != r.eventID || userID != r.eventOwner {
 		return "", reminder.ErrEventNotFound
@@ -35,7 +40,7 @@ func (r *createRepository) GetEventStatus(_ context.Context, eventID, userID uui
 	return string(r.status), r.eventErr
 }
 
-func (r *createRepository) GetEndPointByID(_ context.Context, endpointID, userID uuid.UUID) (reminder.EndPoint, error) {
+func (r *fakeRepository) GetEndPointByID(_ context.Context, endpointID, userID uuid.UUID) (reminder.EndPoint, error) {
 	r.lookups++
 	if endpointID != r.endpoint.ID || userID != r.endpoint.UserID {
 		return reminder.EndPoint{}, reminder.ErrEndpointNotFound
@@ -43,7 +48,7 @@ func (r *createRepository) GetEndPointByID(_ context.Context, endpointID, userID
 	return r.endpoint, r.endpointErr
 }
 
-func (r *createRepository) CreateRule(_ context.Context, params reminder.CreateRuleParams) (reminder.Rule, error) {
+func (r *fakeRepository) CreateRule(_ context.Context, params reminder.CreateRuleParams) (reminder.Rule, error) {
 	r.writes = append(r.writes, params)
 	if r.createErr != nil {
 		return reminder.Rule{}, r.createErr
@@ -51,14 +56,41 @@ func (r *createRepository) CreateRule(_ context.Context, params reminder.CreateR
 	return r.saved, nil
 }
 
-func setupCreate() (*reminder.Service, *createRepository, reminder.CreateInput) {
+func (r *fakeRepository) GetRuleByID(_ context.Context, eventID, ruleID, userID uuid.UUID) (reminder.Rule, error) {
+	r.lookups++
+	if eventID != r.saved.EventID || ruleID != r.saved.ID || userID != r.eventOwner {
+		return reminder.Rule{}, reminder.ErrReminderNotFound
+	}
+	if r.getErr != nil {
+		return reminder.Rule{}, r.getErr
+	}
+	rule := r.saved
+	rule.EndPointsIDs = slices.Clone(rule.EndPointsIDs)
+	return rule, nil
+}
+
+func (r *fakeRepository) ListRulesByEvent(_ context.Context, eventID, userID uuid.UUID) ([]reminder.Rule, error) {
+	r.listCalls++
+	if eventID != r.eventID || userID != r.eventOwner {
+		// Like the SQL query, a list alone cannot distinguish an unowned event.
+		return []reminder.Rule{}, nil
+	}
+	// Keep the expected order and target IDs independent of the returned slice.
+	rules := slices.Clone(r.rules)
+	for i := range rules {
+		rules[i].EndPointsIDs = slices.Clone(rules[i].EndPointsIDs)
+	}
+	return rules, r.listErr
+}
+
+func setupCreate() (*reminder.Service, *fakeRepository, reminder.CreateInput) {
 	now := time.Date(2020, 5, 6, 8, 0, 0, 0, time.UTC)
 	input := reminder.CreateInput{
 		UserID: uuid.New(), EventID: uuid.New(), EndPointID: uuid.New(),
 		Name: "Leave for dentist", UserTimeZone: "Europe/Berlin",
 		FirstFireAt: now.Add(time.Hour),
 	}
-	repo := &createRepository{
+	repo := &fakeRepository{
 		eventID: input.EventID, eventOwner: input.UserID, status: event.StatusPlanned,
 		endpoint: reminder.EndPoint{
 			ID: input.EndPointID, UserID: input.UserID, Channel: reminder.ChannelTelegram,
@@ -216,18 +248,18 @@ func TestServiceCreateRepositoryErrors(t *testing.T) {
 	failure := errors.New("database unavailable")
 	for _, tc := range []struct {
 		name       string
-		change     func(*createRepository)
+		change     func(*fakeRepository)
 		wantErr    error
 		wantWrites int
 	}{
-		{"missing event", func(r *createRepository) { r.eventID = uuid.New() }, reminder.ErrEventNotFound, 0},
-		{"another user's event", func(r *createRepository) { r.eventOwner = uuid.New() }, reminder.ErrEventNotFound, 0},
-		{"event lookup failed", func(r *createRepository) { r.eventErr = failure }, failure, 0},
-		{"cancelled event", func(r *createRepository) { r.status = event.StatusCancelled }, reminder.ErrConflict, 0},
-		{"missing endpoint", func(r *createRepository) { r.endpoint.ID = uuid.New() }, reminder.ErrEndpointNotFound, 0},
-		{"another user's endpoint", func(r *createRepository) { r.endpoint.UserID = uuid.New() }, reminder.ErrEndpointNotFound, 0},
-		{"endpoint lookup failed", func(r *createRepository) { r.endpointErr = failure }, failure, 0},
-		{"write failed", func(r *createRepository) { r.createErr = failure }, failure, 1},
+		{"missing event", func(r *fakeRepository) { r.eventID = uuid.New() }, reminder.ErrEventNotFound, 0},
+		{"another user's event", func(r *fakeRepository) { r.eventOwner = uuid.New() }, reminder.ErrEventNotFound, 0},
+		{"event lookup failed", func(r *fakeRepository) { r.eventErr = failure }, failure, 0},
+		{"cancelled event", func(r *fakeRepository) { r.status = event.StatusCancelled }, reminder.ErrConflict, 0},
+		{"missing endpoint", func(r *fakeRepository) { r.endpoint.ID = uuid.New() }, reminder.ErrEndpointNotFound, 0},
+		{"another user's endpoint", func(r *fakeRepository) { r.endpoint.UserID = uuid.New() }, reminder.ErrEndpointNotFound, 0},
+		{"endpoint lookup failed", func(r *fakeRepository) { r.endpointErr = failure }, failure, 0},
+		{"write failed", func(r *fakeRepository) { r.createErr = failure }, failure, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, repo, input := setupCreate()
@@ -240,6 +272,128 @@ func TestServiceCreateRepositoryErrors(t *testing.T) {
 				t.Errorf("write attempts = %d, want %d", len(repo.writes), tc.wantWrites)
 			}
 		})
+	}
+}
+
+func TestServiceGet(t *testing.T) {
+	eventID, ruleID, owner := uuid.New(), uuid.New(), uuid.New()
+	saved := reminder.Rule{
+		ID: ruleID, EventID: eventID, Name: "Dentist", Status: reminder.StatusCancelled,
+		EndPointsIDs: []uuid.UUID{uuid.New()},
+	}
+	failure := errors.New("rule lookup failed")
+	missing := reminder.ErrReminderNotFound
+	for _, tc := range []struct {
+		name                    string
+		eventID, ruleID, userID uuid.UUID
+		getErr, wantErr         error
+		wantLookups             int
+	}{
+		{"owned cancelled rule with targets", eventID, ruleID, owner, nil, nil, 1},
+		{"zero event ID", uuid.Nil, ruleID, owner, nil, missing, 0},
+		{"zero rule ID", eventID, uuid.Nil, owner, nil, missing, 0},
+		{"zero user ID", eventID, ruleID, uuid.Nil, nil, missing, 0},
+		{"wrong event", uuid.New(), ruleID, owner, nil, missing, 1},
+		{"missing rule", eventID, uuid.New(), owner, nil, missing, 1},
+		{"another user's rule", eventID, ruleID, uuid.New(), nil, missing, 1},
+		{"repository failure", eventID, ruleID, owner, failure, failure, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeRepository{eventID: eventID, eventOwner: owner, saved: saved, getErr: tc.getErr}
+			svc := reminder.NewServiceWithClock(repo, noReadClock(t))
+			got, err := svc.Get(t.Context(), tc.eventID, tc.ruleID, tc.userID)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Get error = %v, want %v", err, tc.wantErr)
+			}
+			want := saved
+			if tc.wantErr != nil {
+				want = reminder.Rule{}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("Get = %+v, want %+v", got, want)
+			}
+			if repo.lookups != tc.wantLookups {
+				t.Errorf("lookups = %d, want %d", repo.lookups, tc.wantLookups)
+			}
+		})
+	}
+}
+
+func TestServiceList(t *testing.T) {
+	eventID, owner := uuid.New(), uuid.New()
+	fireAt := time.Date(2030, 5, 6, 9, 0, 0, 0, time.UTC)
+	active := reminder.Rule{
+		ID: uuid.New(), EventID: eventID, Status: reminder.StatusActive,
+		FirstFireAt: fireAt, NextFireAt: &fireAt, EndPointsIDs: []uuid.UUID{uuid.New()},
+	}
+	completed := reminder.Rule{ID: uuid.New(), EventID: eventID, Status: reminder.StatusCompleted, EndPointsIDs: []uuid.UUID{uuid.New()}}
+	cancelled := reminder.Rule{ID: uuid.New(), EventID: eventID, Status: reminder.StatusCancelled, EndPointsIDs: []uuid.UUID{uuid.New()}}
+	for _, tc := range []struct {
+		name   string
+		status event.Status
+		rules  []reminder.Rule
+	}{
+		{"owned event without reminders", event.StatusPlanned, []reminder.Rule{}},
+		{"upcoming reminder retains its schedule", event.StatusPlanned, []reminder.Rule{active}},
+		{"preserves order and targets", event.StatusCompleted, []reminder.Rule{completed, active, cancelled}},
+		{"cancelled event remains readable", event.StatusCancelled, []reminder.Rule{completed, cancelled}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeRepository{eventID: eventID, eventOwner: owner, status: tc.status, rules: tc.rules}
+			svc := reminder.NewServiceWithClock(repo, noReadClock(t))
+			got, err := svc.List(t.Context(), eventID, owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tc.rules) {
+				t.Errorf("List = %#v, want %#v", got, tc.rules)
+			}
+			if repo.lookups != 1 || repo.listCalls != 1 {
+				t.Errorf("got %d lookups and %d lists, want one of each", repo.lookups, repo.listCalls)
+			}
+		})
+	}
+}
+
+func TestServiceListErrors(t *testing.T) {
+	eventID, owner := uuid.New(), uuid.New()
+	missing := reminder.ErrEventNotFound
+	eventErr := errors.New("event lookup failed")
+	listErr := errors.New("list failed")
+	for _, tc := range []struct {
+		name                       string
+		eventID, userID            uuid.UUID
+		eventErr, listErr, wantErr error
+		wantLookups, wantLists     int
+	}{
+		{"zero event ID", uuid.Nil, owner, nil, nil, missing, 0, 0},
+		{"zero user ID", eventID, uuid.Nil, nil, nil, missing, 0, 0},
+		{"missing event", uuid.New(), owner, nil, nil, missing, 1, 0},
+		{"another user's event", eventID, uuid.New(), nil, nil, missing, 1, 0},
+		{"event lookup failed", eventID, owner, eventErr, nil, eventErr, 1, 0},
+		{"list failed", eventID, owner, nil, listErr, listErr, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeRepository{
+				eventID: eventID, eventOwner: owner, status: event.StatusPlanned,
+				eventErr: tc.eventErr, listErr: tc.listErr,
+			}
+			svc := reminder.NewServiceWithClock(repo, noReadClock(t))
+			got, err := svc.List(t.Context(), tc.eventID, tc.userID)
+			if !errors.Is(err, tc.wantErr) || got != nil {
+				t.Errorf("List = %#v, %v, want nil, %v", got, err, tc.wantErr)
+			}
+			if repo.lookups != tc.wantLookups || repo.listCalls != tc.wantLists {
+				t.Errorf("lookups = %d, lists = %d, want %d and %d", repo.lookups, repo.listCalls, tc.wantLookups, tc.wantLists)
+			}
+		})
+	}
+}
+
+func noReadClock(t *testing.T) func() time.Time {
+	return func() time.Time {
+		t.Fatal("reading reminders must not depend on the current time")
+		return time.Time{}
 	}
 }
 
