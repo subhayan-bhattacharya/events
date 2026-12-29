@@ -179,3 +179,12 @@ func (s *Service) List(
 	}
 	return s.repo.ListRulesByEvent(ctx, eventID, userID)
 }
+
+// Cancel stops an owned reminder. Retries preserve the original stop time.
+// Completed reminders return ErrConflict.
+func (s *Service) Cancel(ctx context.Context, eventID, ruleID, userID uuid.UUID) (Rule, error) {
+	if eventID == uuid.Nil || ruleID == uuid.Nil || userID == uuid.Nil {
+		return Rule{}, ErrReminderNotFound
+	}
+	return s.repo.CancelRule(ctx, eventID, ruleID, userID)
+}

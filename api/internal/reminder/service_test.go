@@ -15,7 +15,6 @@ import (
 
 // fakeRepository models one user's event and its reminders.
 type fakeRepository struct {
-	reminder.Repository
 	eventID     uuid.UUID
 	eventOwner  uuid.UUID
 	status      event.Status
@@ -25,8 +24,10 @@ type fakeRepository struct {
 	createErr   error
 	getErr      error
 	listErr     error
+	cancelErr   error
 	lookups     int
 	listCalls   int
+	cancelCalls int
 	writes      []reminder.CreateRuleParams
 	saved       reminder.Rule
 	rules       []reminder.Rule
@@ -81,6 +82,19 @@ func (r *fakeRepository) ListRulesByEvent(_ context.Context, eventID, userID uui
 		rules[i].EndPointsIDs = slices.Clone(rules[i].EndPointsIDs)
 	}
 	return rules, r.listErr
+}
+
+func (r *fakeRepository) CancelRule(_ context.Context, eventID, ruleID, userID uuid.UUID) (reminder.Rule, error) {
+	r.cancelCalls++
+	if eventID != r.saved.EventID || ruleID != r.saved.ID || userID != r.eventOwner {
+		return reminder.Rule{}, reminder.ErrReminderNotFound
+	}
+	if r.cancelErr != nil {
+		return reminder.Rule{}, r.cancelErr
+	}
+	rule := r.saved
+	rule.EndPointsIDs = slices.Clone(rule.EndPointsIDs)
+	return rule, nil
 }
 
 func setupCreate() (*reminder.Service, *fakeRepository, reminder.CreateInput) {
@@ -300,7 +314,7 @@ func TestServiceGet(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &fakeRepository{eventID: eventID, eventOwner: owner, saved: saved, getErr: tc.getErr}
-			svc := reminder.NewServiceWithClock(repo, noReadClock(t))
+			svc := reminder.NewServiceWithClock(repo, unexpectedClock(t))
 			got, err := svc.Get(t.Context(), tc.eventID, tc.ruleID, tc.userID)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("Get error = %v, want %v", err, tc.wantErr)
@@ -340,7 +354,7 @@ func TestServiceList(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &fakeRepository{eventID: eventID, eventOwner: owner, status: tc.status, rules: tc.rules}
-			svc := reminder.NewServiceWithClock(repo, noReadClock(t))
+			svc := reminder.NewServiceWithClock(repo, unexpectedClock(t))
 			got, err := svc.List(t.Context(), eventID, owner)
 			if err != nil {
 				t.Fatal(err)
@@ -378,7 +392,7 @@ func TestServiceListErrors(t *testing.T) {
 				eventID: eventID, eventOwner: owner, status: event.StatusPlanned,
 				eventErr: tc.eventErr, listErr: tc.listErr,
 			}
-			svc := reminder.NewServiceWithClock(repo, noReadClock(t))
+			svc := reminder.NewServiceWithClock(repo, unexpectedClock(t))
 			got, err := svc.List(t.Context(), tc.eventID, tc.userID)
 			if !errors.Is(err, tc.wantErr) || got != nil {
 				t.Errorf("List = %#v, %v, want nil, %v", got, err, tc.wantErr)
@@ -390,9 +404,90 @@ func TestServiceListErrors(t *testing.T) {
 	}
 }
 
-func noReadClock(t *testing.T) func() time.Time {
+func TestServiceCancel(t *testing.T) {
+	owner, eventID, ruleID, endpointID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	stop := time.Date(2030, 5, 6, 8, 0, 0, 0, time.UTC)
+	fire := stop.Add(time.Hour)
+	end := fire.Add(time.Hour)
+	repo := &fakeRepository{
+		eventID: eventID, eventOwner: owner,
+		saved: reminder.Rule{
+			ID: ruleID, EventID: eventID, Status: reminder.StatusCancelled,
+			FirstFireAt: fire, EndsAt: new(end), StoppedAt: new(stop),
+			EndPointsIDs: []uuid.UUID{endpointID},
+		},
+	}
+	svc := reminder.NewServiceWithClock(repo, unexpectedClock(t))
+	// A later update can change updated_at while stopped_at stays fixed.
+	for _, tc := range []struct {
+		name      string
+		updatedAt time.Time
+	}{
+		{"first cancellation", stop},
+		{"repeat cancellation", stop.Add(time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo.saved.UpdatedAt = tc.updatedAt
+			before := repo.cancelCalls
+			got, err := svc.Cancel(t.Context(), eventID, ruleID, owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, repo.saved) {
+				t.Errorf("Cancel = %+v, want saved rule %+v", got, repo.saved)
+			}
+			if got.StoppedAt == nil || !got.StoppedAt.Equal(stop) {
+				t.Errorf("original stop time lost: %v", got.StoppedAt)
+			}
+			if got.EndsAt == nil || !got.EndsAt.Equal(end) {
+				t.Errorf("planned end changed: %v", got.EndsAt)
+			}
+			if repo.cancelCalls != before+1 || repo.lookups != 0 {
+				t.Errorf("got %d cancellations and %d lookups, want one cancellation without prefetching", repo.cancelCalls-before, repo.lookups)
+			}
+		})
+	}
+}
+
+func TestServiceCancelErrors(t *testing.T) {
+	eventID, ruleID, owner := uuid.New(), uuid.New(), uuid.New()
+	missing := reminder.ErrReminderNotFound
+	failure := errors.New("cancel failed")
+	for _, tc := range []struct {
+		name                    string
+		eventID, ruleID, userID uuid.UUID
+		cancelErr, wantErr      error
+		wantCalls               int
+	}{
+		{"zero event ID", uuid.Nil, ruleID, owner, nil, missing, 0},
+		{"zero rule ID", eventID, uuid.Nil, owner, nil, missing, 0},
+		{"zero user ID", eventID, ruleID, uuid.Nil, nil, missing, 0},
+		{"wrong event", uuid.New(), ruleID, owner, nil, missing, 1},
+		{"missing rule", eventID, uuid.New(), owner, nil, missing, 1},
+		{"another user's rule", eventID, ruleID, uuid.New(), nil, missing, 1},
+		{"completed rule", eventID, ruleID, owner, reminder.ErrConflict, reminder.ErrConflict, 1},
+		{"repository failure", eventID, ruleID, owner, failure, failure, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeRepository{
+				eventID: eventID, eventOwner: owner, cancelErr: tc.cancelErr,
+				saved: reminder.Rule{ID: ruleID, EventID: eventID},
+			}
+			svc := reminder.NewServiceWithClock(repo, unexpectedClock(t))
+			got, err := svc.Cancel(t.Context(), tc.eventID, tc.ruleID, tc.userID)
+			if !errors.Is(err, tc.wantErr) || !reflect.DeepEqual(got, reminder.Rule{}) {
+				t.Errorf("Cancel = %+v, %v, want zero rule, %v", got, err, tc.wantErr)
+			}
+			if repo.cancelCalls != tc.wantCalls || repo.lookups != 0 {
+				t.Errorf("got %d cancellations and %d lookups, want %d cancellations and no lookups", repo.cancelCalls, repo.lookups, tc.wantCalls)
+			}
+		})
+	}
+}
+
+func unexpectedClock(t *testing.T) func() time.Time {
 	return func() time.Time {
-		t.Fatal("reading reminders must not depend on the current time")
+		t.Error("unexpected use of the service clock")
 		return time.Time{}
 	}
 }
