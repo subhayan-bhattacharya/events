@@ -12,8 +12,8 @@ Recurrence, pause, editing, and local-calendar/DST next-fire tests move to ticke
 ## Done when
 
 - Migration creates `reminder_rules`, `notification_endpoints`, `reminder_targets`, and full reminder enums; applies and rolls back cleanly
-- `POST /api/events/{event_id}/reminders`, `GET /api/events/{event_id}/reminders/{id}`, and `POST /api/events/{event_id}/reminders/{id}/stop` follow "API conventions" and ticket 08
-- "Stop" sets `CANCELLED`, clears `next_fire_at`, sets `stopped_at`
+- `POST /api/events/{event_id}/reminders`, `GET /api/events/{event_id}/reminders/{id}`, and `PATCH /api/events/{event_id}/reminders/{id}` follow "API conventions" and ticket 08
+- For this ticket, PATCH accepts only `{"status":"CANCELLED"}`. It clears `next_fire_at`, sets `stopped_at` and preserves `ends_at`. Retrying returns the saved rule with the original stop time.
 - Reminders exist only on events
 
 ## Plan decisions to check

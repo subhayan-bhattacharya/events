@@ -140,7 +140,7 @@ erDiagram
 | `GET /api/events/{id}` | Return the owned event with `200`. Missing, unowned, or unsupported-kind events return `404`. |
 | `POST /api/events/{event_id}/reminders` | Require `name`, future `first_fire_at`, and `endpoint_id`. Accept optional `message`. Create the rule and target together and return `201`. Require an owned event and an owned, verified, enabled Telegram endpoint. Reject scheduling on a cancelled event. |
 | `GET /api/events/{event_id}/reminders/{id}` | Return the owned rule with `200`, including its schedule, status, and target ID. |
-| `POST /api/events/{event_id}/reminders/{id}/stop` | Return `200` and the saved rule after setting `CANCELLED`, clearing `next_fire_at`, and recording `stopped_at`. A repeated stop returns the existing cancelled rule. A rule already claimed for delivery returns `409`. |
+| `PATCH /api/events/{event_id}/reminders/{id}` | Accept only `{"status":"CANCELLED"}` in ticket 09. Return `200` and the saved rule after clearing `next_fire_at` and recording `stopped_at`. Preserve `ends_at`. A repeated stop returns the existing cancelled rule. A rule already claimed for delivery returns `409`. |
 | `POST /api/telegram/link` | Return `201` with a bot deep link and expiry. Generate a random token, store its hash, and expire it after 10 minutes. |
 | `GET /api/telegram/endpoints` | Return `200` with the signed-in user’s endpoint IDs, verification times, and enabled states. |
 | `POST /api/telegram/endpoints/{id}/disable` | Return `200` with the disabled endpoint. Preserve delivery history and skip queued work for that endpoint. |
