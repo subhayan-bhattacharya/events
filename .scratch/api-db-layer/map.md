@@ -54,12 +54,13 @@ Docker must be running for verification. Plain-language explanations preferred.
 - [One-time Telegram reminders milestone](../../docs/plans/one-time-telegram-reminders.md): local-first build order **07 → 08 → 09 → 10 → 11 → 12 → 13**. Ticket 07 is scoped to create/get (`20` takes list/edit/complete/cancel/delete and blocks `17`); ticket 09 is scoped to one-time reminders (`21` takes recurrence/pause/edit and DST tests).
 - [Chunk 2: Basic events](issues/07-basic-events.md): `00002_life_events.sql` migration (`event_kind`, `event_status`, `life_events`), `sqlc` queries, `internal/event` repository & service (`GENERAL`/`MILESTONE`, `starts_at` local-date check in `users.time_zone`, `user_id` scoping), `POST /api/events` (`RequireJSONOrigin` + `RequireJSONSession`) and `GET /api/events/{id}` (`RequireJSONSession`) in `internal/httpapi` & `cmd/api`; full unit and Docker/PostgreSQL 17 integration suite verified.
 - [Reminders API shape](issues/08-reminders-api-shape.md): nested routes under `/api/events/{event_id}/reminders/{id}`, flat `snake_case` JSON (`first_fire_at`, optional `time_zone`, `frequency`, `interval`, `ends_at`/`max_occurrences`), lifecycle via `PATCH` `status` (`ACTIVE`/`PAUSED`/`CANCELLED` for stop) + `DELETE`, and immediate `next_fire_at` recomputation on schedule edits or past-due resume.
+- Post-Telegram priority reorder (2026-12-29): after 12 and 13, build order is **19 (Google login) → 20 (Event management) → 17 (Purchases) → 14–16 (Trackers) → 22 (Vacations)**, then **18 (Tags & attachment links)** and **21 (Recurring reminders)**. Ticket 17 was narrowed to purchases and vacations split out to ticket 22.
 
 ## Not yet specified
 
 - What carries over (attachments, tags, reminders) when an event's type is changed via
   delete + re-create (plan Hole 2 / Q6, deferred by user). Likely surfaces around
-  "Vacations and purchases".
+  "Purchases" ([ticket 17](issues/17-vacations-purchases.md)) and "Vacations" ([ticket 22](issues/22-vacations.md)).
 - Observability (logging format, request IDs) and configuration loading.
 - **Deployment** (in scope; grill it when the chunks reach that stage): VPS provider and
   Kubernetes flavour, container image, manifests, ingress routing `/api` (D30), TLS for

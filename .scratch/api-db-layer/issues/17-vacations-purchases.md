@@ -1,19 +1,19 @@
-# Chunk 9: Vacations and purchases
+# Chunk 9: Purchases
 
 Type: task
 Status: open
-Blocked by: 16, 20
+Blocked by: 20
 
 ## Question
 
-Schema, queries and endpoints for vacations and purchases.
+Schema, queries and endpoints for purchases (vacations moved to [ticket 22](22-vacations.md) when priorities were reordered).
 
 ## Done when
 
-- Event and detail are written in one transaction; no endpoint writes a detail row alone
+- Event and purchase detail are written in one transaction; no endpoint writes a detail row alone
 - Type change is delete + re-create; `kind` is never updated
 - Cancel sets `status = 'CANCELLED'`; delete hard-deletes and cascades
-- "Previous calendar year" and "trailing 12 months" vacation queries take `today`, and include trips crossing the boundary
+- Two purchases on the same day are allowed (no duplicate constraint)
 
 ## Plan decisions to check
 
