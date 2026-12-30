@@ -57,13 +57,15 @@ Docker must be running for verification. Plain-language explanations preferred.
 - Post-Telegram priority reorder (2026-12-29): after 12 and 13, build order is **19 (Google login) → 20 (Event management) → 17 (Purchases) → 14–16 (Trackers) → 22 (Vacations)**, then **18 (Tags & attachment links)** and **21 (Recurring reminders)**. Ticket 17 was narrowed to purchases and vacations split out to ticket 22.
 - Frontend brought into scope (2026-12-29): React + Vite + TypeScript in `web/`, served behind the same origin as `/api` (D30/D31). Starts right after ticket 09 for creating events and scheduling reminders. **Agent writes all frontend code; user does manual testing only.** (Backend chunk tickets in this map remain user-written.)
 - [Chunk 3: One-time reminder rules](issues/09-reminder-rules.md): `00003_reminders.sql` migration (full reminder enums, `reminder_rules`, `notification_endpoints`, `reminder_targets`; D20/D21/D25), `sqlc` queries, `internal/reminder` repository (`DB` pool-or-tx interface) & service (`Create`/`Get`/`List`/`Cancel`), `internal/httpapi/reminders.go` handlers, and `registerReminderRoutes` in `cmd/api/main.go` (`RequireJSONOrigin` outside `RequireJSONSession` on `POST`/`PATCH`). Unit, route, and Docker/PostgreSQL 17 integration suites passed in default and `dev` builds; resolved 2026-12-30.
+- Structured logging added (2026-12-30, commit `0103a99`): stdlib `log/slog` via `internal/logging` and `httpapi.RequestLogger` (`X-Request-ID`, `request_id`, `user_id`, redacted secrets/query strings, `LOG_FORMAT`/`LOG_LEVEL` env overrides).
+- Ticket 19 pulled forward (2026-12-31): [Google OIDC login](issues/19-google-login.md) unblocked and moved ahead of `10–13` so production builds can authenticate; approved plan in [docs/plans/google-oidc-login.md](../../docs/plans/google-oidc-login.md) (PostgreSQL `oidc_login_attempts` + `__Host-oidc-state` CSRF cookie, `email_verified` + `ALLOWED_LOGIN_EMAILS` allow-list, `time_zone`-preserving OIDC upsert, `golang.org/x/oauth2` v0.38.0 + `go-oidc/v3` v3.22.0).
 
 ## Not yet specified
 
 - What carries over (attachments, tags, reminders) when an event's type is changed via
   delete + re-create (plan Hole 2 / Q6, deferred by user). Likely surfaces around
   "Purchases" ([ticket 17](issues/17-vacations-purchases.md)) and "Vacations" ([ticket 22](issues/22-vacations.md)).
-- Observability (logging format, request IDs) and configuration loading.
+- Configuration loading (logging format and request IDs landed in commit `0103a99`).
 - **Deployment** (in scope; grill it when the chunks reach that stage): VPS provider and
   Kubernetes flavour, container image, manifests, ingress routing `/api` (D30), TLS for
   `events.poulomi-subhayan.click`, goose migration Job (D29), secrets, CI/CD, backups,
