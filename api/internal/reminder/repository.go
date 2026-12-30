@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/subhayan-bhattacharya/events/api/internal/db"
+	"github.com/subhayan-bhattacharya/events/api/internal/logging"
 )
 
 var ErrReminderNotFound = errors.New("reminder not found")
@@ -127,44 +128,96 @@ func NewPostgresRepository(conn DB) *PostgresRepository {
 func (p *PostgresRepository) GetEventStatus(
 	ctx context.Context, eventID, userID uuid.UUID,
 ) (string, error) {
+	start := time.Now()
 	event, err := p.queries.GetLifeEventByID(
 		ctx, db.GetLifeEventByIDParams{
 			ID:     eventID,
 			UserID: userID,
 		},
 	)
+	durationMS := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			logging.FromContext(ctx).Debug("db get event status not found",
+				"event_id", eventID.String(),
+				"user_id", userID.String(),
+				"duration_ms", durationMS,
+			)
 			return "", ErrEventNotFound
 		}
+		logging.FromContext(ctx).Error("db get event status failed",
+			"event_id", eventID.String(),
+			"user_id", userID.String(),
+			"duration_ms", durationMS,
+			"error", err,
+		)
 		return "", fmt.Errorf("could not get event %w", err)
 	}
+	logging.FromContext(ctx).Debug("db get event status succeeded",
+		"event_id", eventID.String(),
+		"user_id", userID.String(),
+		"status", string(event.Status),
+		"duration_ms", durationMS,
+	)
 	return string(event.Status), nil
 }
 
 func (p *PostgresRepository) GetEndPointByID(
 	ctx context.Context, endpointID, userID uuid.UUID,
 ) (EndPoint, error) {
+	start := time.Now()
 	notificationEndpoint, err := p.queries.GetNotificationEndpointByID(
 		ctx, db.GetNotificationEndpointByIDParams{
 			ID:     endpointID,
 			UserID: userID,
 		},
 	)
+	durationMS := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			logging.FromContext(ctx).Debug("db get notification endpoint not found",
+				"endpoint_id", endpointID.String(),
+				"user_id", userID.String(),
+				"duration_ms", durationMS,
+			)
 			return EndPoint{}, ErrEndpointNotFound
 		}
+		logging.FromContext(ctx).Error("db get notification endpoint failed",
+			"endpoint_id", endpointID.String(),
+			"user_id", userID.String(),
+			"duration_ms", durationMS,
+			"error", err,
+		)
 		return EndPoint{}, fmt.Errorf("get notification endpoint: %w", err)
 	}
+	logging.FromContext(ctx).Debug("db get notification endpoint succeeded",
+		"endpoint_id", endpointID.String(),
+		"user_id", userID.String(),
+		"channel", string(notificationEndpoint.Channel),
+		"enabled", notificationEndpoint.Enabled,
+		"verified", notificationEndpoint.VerifiedAt.Valid,
+		"duration_ms", durationMS,
+	)
 	return mapEndPoint(notificationEndpoint), nil
 }
 
 func (p *PostgresRepository) CreateRule(
 	ctx context.Context, ruleParams CreateRuleParams,
 ) (Rule, error) {
+	logger := logging.FromContext(ctx)
+	start := time.Now()
+	logger.Debug("db create reminder tx begin",
+		"event_id", ruleParams.EventID.String(),
+		"endpoint_id", ruleParams.EndPointID.String(),
+		"frequency", string(ruleParams.Frequency),
+		"time_zone", ruleParams.TimeZone,
+	)
 	tx, err := p.conn.Begin(ctx)
 	if err != nil {
+		logger.Error("db create reminder tx begin failed",
+			"event_id", ruleParams.EventID.String(),
+			"error", err,
+		)
 		return Rule{}, fmt.Errorf("could not create rule %w", err)
 	}
 	defer tx.Rollback(ctx)
@@ -189,6 +242,10 @@ func (p *PostgresRepository) CreateRule(
 		},
 	)
 	if err != nil {
+		logger.Error("db insert reminder rule failed",
+			"event_id", ruleParams.EventID.String(),
+			"error", err,
+		)
 		return Rule{}, fmt.Errorf("could not create rule %w", err)
 	}
 	err = q.CreateReminderTarget(
@@ -198,17 +255,35 @@ func (p *PostgresRepository) CreateRule(
 		},
 	)
 	if err != nil {
+		logger.Error("db insert reminder target failed",
+			"event_id", ruleParams.EventID.String(),
+			"reminder_id", reminderRule.ID.String(),
+			"endpoint_id", ruleParams.EndPointID.String(),
+			"error", err,
+		)
 		return Rule{}, fmt.Errorf("could not add endpoint for rule %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
+		logger.Error("db create reminder tx commit failed",
+			"event_id", ruleParams.EventID.String(),
+			"reminder_id", reminderRule.ID.String(),
+			"error", err,
+		)
 		return Rule{}, fmt.Errorf("commit create reminder tx: %w", err)
 	}
+	logger.Debug("db create reminder tx committed",
+		"event_id", ruleParams.EventID.String(),
+		"reminder_id", reminderRule.ID.String(),
+		"endpoint_id", ruleParams.EndPointID.String(),
+		"duration_ms", float64(time.Since(start).Microseconds())/1000.0,
+	)
 	return mapRule(reminderRule, []uuid.UUID{ruleParams.EndPointID}), nil
 }
 
 func (p *PostgresRepository) GetRuleByID(
 	ctx context.Context, eventID uuid.UUID, ruleID uuid.UUID, userID uuid.UUID,
 ) (Rule, error) {
+	start := time.Now()
 	reminderRule, err := p.queries.GetReminderRuleByID(
 		ctx, db.GetReminderRuleByIDParams{
 			ID:      ruleID,
@@ -217,24 +292,52 @@ func (p *PostgresRepository) GetRuleByID(
 		},
 	)
 	if err != nil {
+		durationMS := float64(time.Since(start).Microseconds()) / 1000.0
 		if errors.Is(err, pgx.ErrNoRows) {
+			logging.FromContext(ctx).Debug("db get reminder rule not found",
+				"event_id", eventID.String(),
+				"reminder_id", ruleID.String(),
+				"user_id", userID.String(),
+				"duration_ms", durationMS,
+			)
 			return Rule{}, ErrReminderNotFound
 		}
+		logging.FromContext(ctx).Error("db get reminder rule failed",
+			"event_id", eventID.String(),
+			"reminder_id", ruleID.String(),
+			"user_id", userID.String(),
+			"duration_ms", durationMS,
+			"error", err,
+		)
 		return Rule{}, fmt.Errorf("could not get reminder rule %w", err)
 	}
 	endpointsForRule, err := p.queries.ListReminderTargetEndpointIDs(
 		ctx,
 		reminderRule.ID,
 	)
+	durationMS := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
+		logging.FromContext(ctx).Error("db list reminder target endpoints failed",
+			"reminder_id", reminderRule.ID.String(),
+			"duration_ms", durationMS,
+			"error", err,
+		)
 		return Rule{}, fmt.Errorf("list reminder target endpoints: %w", err)
 	}
+	logging.FromContext(ctx).Debug("db get reminder rule succeeded",
+		"event_id", eventID.String(),
+		"reminder_id", ruleID.String(),
+		"target_count", len(endpointsForRule),
+		"status", string(reminderRule.Status),
+		"duration_ms", durationMS,
+	)
 	return mapRule(reminderRule, endpointsForRule), nil
 }
 
 func (p *PostgresRepository) ListRulesByEvent(
 	ctx context.Context, eventID, userID uuid.UUID,
 ) ([]Rule, error) {
+	start := time.Now()
 	rulesForEvent, err := p.queries.ListReminderRulesByEvent(
 		ctx, db.ListReminderRulesByEventParams{
 			EventID: eventID,
@@ -242,22 +345,41 @@ func (p *PostgresRepository) ListRulesByEvent(
 		},
 	)
 	if err != nil {
+		logging.FromContext(ctx).Error("db list reminder rules failed",
+			"event_id", eventID.String(),
+			"user_id", userID.String(),
+			"duration_ms", float64(time.Since(start).Microseconds())/1000.0,
+			"error", err,
+		)
 		return nil, fmt.Errorf("could not get reminder rules for event %w", err)
 	}
 	allRules := make([]Rule, 0, len(rulesForEvent))
 	for _, rule := range rulesForEvent {
 		endpoints, err := p.queries.ListReminderTargetEndpointIDs(ctx, rule.ID)
 		if err != nil {
+			logging.FromContext(ctx).Error("db list reminder target endpoints failed",
+				"event_id", eventID.String(),
+				"reminder_id", rule.ID.String(),
+				"error", err,
+			)
 			return nil, fmt.Errorf("list reminder target endpoints: %w", err)
 		}
 		allRules = append(allRules, mapRule(rule, endpoints))
 	}
+	logging.FromContext(ctx).Debug("db list reminder rules succeeded",
+		"event_id", eventID.String(),
+		"user_id", userID.String(),
+		"count", len(allRules),
+		"duration_ms", float64(time.Since(start).Microseconds())/1000.0,
+	)
 	return allRules, nil
 }
 
 func (p *PostgresRepository) CancelRule(
 	ctx context.Context, eventID uuid.UUID, ruleID uuid.UUID, userID uuid.UUID,
 ) (Rule, error) {
+	logger := logging.FromContext(ctx)
+	start := time.Now()
 	cancelledRule, err := p.queries.CancelReminderRule(
 		ctx, db.CancelReminderRuleParams{
 			ID:      ruleID,
@@ -268,23 +390,50 @@ func (p *PostgresRepository) CancelRule(
 	// Distinguish a missing/unowned rule (404) from an already-completed one (409).
 	if errors.Is(err, pgx.ErrNoRows) {
 		_, getErr := p.GetRuleByID(ctx, eventID, ruleID, userID)
+		durationMS := float64(time.Since(start).Microseconds()) / 1000.0
 		if getErr == nil {
+			logger.Debug("db cancel reminder conflict",
+				"event_id", eventID.String(),
+				"reminder_id", ruleID.String(),
+				"duration_ms", durationMS,
+			)
 			return Rule{}, ErrConflict
 		}
 		if errors.Is(getErr, ErrReminderNotFound) {
+			logger.Debug("db cancel reminder not found",
+				"event_id", eventID.String(),
+				"reminder_id", ruleID.String(),
+				"duration_ms", durationMS,
+			)
 			return Rule{}, ErrReminderNotFound
 		}
 		return Rule{}, getErr
 	}
 	if err != nil {
+		logger.Error("db cancel reminder failed",
+			"event_id", eventID.String(),
+			"reminder_id", ruleID.String(),
+			"duration_ms", float64(time.Since(start).Microseconds())/1000.0,
+			"error", err,
+		)
 		return Rule{}, fmt.Errorf("cancel reminder rule: %w", err)
 	}
 	endpoints, err := p.queries.ListReminderTargetEndpointIDs(
 		ctx, cancelledRule.ID,
 	)
 	if err != nil {
+		logger.Error("db list reminder target endpoints failed",
+			"reminder_id", cancelledRule.ID.String(),
+			"error", err,
+		)
 		return Rule{}, fmt.Errorf("list reminder target endpoints: %w", err)
 	}
+	logger.Debug("db cancel reminder succeeded",
+		"event_id", eventID.String(),
+		"reminder_id", ruleID.String(),
+		"status", string(cancelledRule.Status),
+		"duration_ms", float64(time.Since(start).Microseconds())/1000.0,
+	)
 	return mapRule(cancelledRule, endpoints), nil
 }
 

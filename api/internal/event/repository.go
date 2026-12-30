@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/subhayan-bhattacharya/events/api/internal/db"
+	"github.com/subhayan-bhattacharya/events/api/internal/logging"
 )
 
 // ErrNotFound reports that no matching event exists for the user.
@@ -85,6 +86,7 @@ func NewLifeEventRepository(queries *db.Queries) *LifeEventRepository {
 func (r *LifeEventRepository) CreateEvent(
 	ctx context.Context, params CreateEventParams,
 ) (Event, error) {
+	start := time.Now()
 	row, err := r.queries.CreateLifeEvent(
 		ctx, db.CreateLifeEventParams{
 			UserID:      params.UserID,
@@ -98,9 +100,23 @@ func (r *LifeEventRepository) CreateEvent(
 			TimeZone:    textPtrToPG(params.TimeZone),
 		},
 	)
+	durationMS := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
+		logging.FromContext(ctx).Error("db create life event failed",
+			"user_id", params.UserID.String(),
+			"kind", string(params.Kind),
+			"duration_ms", durationMS,
+			"error", err,
+		)
 		return Event{}, fmt.Errorf("create life event: %w", err)
 	}
+	logging.FromContext(ctx).Debug("db create life event succeeded",
+		"event_id", row.ID.String(),
+		"user_id", row.UserID.String(),
+		"kind", string(row.Kind),
+		"status", string(row.Status),
+		"duration_ms", durationMS,
+	)
 	return mapLifeEvent(row), nil
 }
 
@@ -109,18 +125,38 @@ func (r *LifeEventRepository) CreateEvent(
 func (r *LifeEventRepository) GetEventByID(
 	ctx context.Context, id, userID uuid.UUID,
 ) (Event, error) {
+	start := time.Now()
 	row, err := r.queries.GetLifeEventByID(
 		ctx, db.GetLifeEventByIDParams{
 			ID:     id,
 			UserID: userID,
 		},
 	)
+	durationMS := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			logging.FromContext(ctx).Debug("db get life event not found",
+				"event_id", id.String(),
+				"user_id", userID.String(),
+				"duration_ms", durationMS,
+			)
 			return Event{}, ErrNotFound
 		}
+		logging.FromContext(ctx).Error("db get life event failed",
+			"event_id", id.String(),
+			"user_id", userID.String(),
+			"duration_ms", durationMS,
+			"error", err,
+		)
 		return Event{}, fmt.Errorf("get life event by id: %w", err)
 	}
+	logging.FromContext(ctx).Debug("db get life event succeeded",
+		"event_id", row.ID.String(),
+		"user_id", row.UserID.String(),
+		"kind", string(row.Kind),
+		"status", string(row.Status),
+		"duration_ms", durationMS,
+	)
 	return mapLifeEvent(row), nil
 }
 

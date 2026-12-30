@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/subhayan-bhattacharya/events/api/internal/db"
+	"github.com/subhayan-bhattacharya/events/api/internal/logging"
 )
 
 // ErrInvalidSession reports that a session token hash does not match an active
@@ -59,7 +60,8 @@ func NewSessionRepository(queries *db.Queries) *SessionRepository {
 func (r *SessionRepository) InsertSession(
 	ctx context.Context, tokenDetails TokenDetails,
 ) error {
-	return r.queries.CreateSession(
+	start := time.Now()
+	err := r.queries.CreateSession(
 		ctx, db.CreateSessionParams{
 			TokenHash: tokenDetails.TokenHash,
 			UserID:    tokenDetails.UserID,
@@ -68,6 +70,21 @@ func (r *SessionRepository) InsertSession(
 			},
 		},
 	)
+	durationMS := float64(time.Since(start).Microseconds()) / 1000.0
+	if err != nil {
+		logging.FromContext(ctx).Error("db insert session failed",
+			"user_id", tokenDetails.UserID.String(),
+			"duration_ms", durationMS,
+			"error", err,
+		)
+		return err
+	}
+	logging.FromContext(ctx).Debug("db insert session succeeded",
+		"user_id", tokenDetails.UserID.String(),
+		"expires_at", tokenDetails.ExpiresAt.UTC().Format(time.RFC3339),
+		"duration_ms", durationMS,
+	)
+	return nil
 }
 
 // UpsertUser inserts the user for the identity, or updates email, display name
@@ -76,6 +93,7 @@ func (r *SessionRepository) InsertSession(
 func (r *SessionRepository) UpsertUser(
 	ctx context.Context, userDetails UserIdentity,
 ) (uuid.UUID, error) {
+	start := time.Now()
 	user, err := r.queries.UpsertUserByIdentity(
 		ctx, db.UpsertUserByIdentityParams{
 			OidcIssuer:  userDetails.Issuer,
@@ -87,9 +105,23 @@ func (r *SessionRepository) UpsertUser(
 			TimeZone: userDetails.TimeZone,
 		},
 	)
+	durationMS := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
+		logging.FromContext(ctx).Error("db upsert user failed",
+			"issuer", userDetails.Issuer,
+			"subject", userDetails.Subject,
+			"duration_ms", durationMS,
+			"error", err,
+		)
 		return uuid.Nil, fmt.Errorf("upsert user: %w", err)
 	}
+	logging.FromContext(ctx).Debug("db upsert user succeeded",
+		"user_id", user.ID.String(),
+		"issuer", userDetails.Issuer,
+		"subject", userDetails.Subject,
+		"time_zone", userDetails.TimeZone,
+		"duration_ms", durationMS,
+	)
 	return user.ID, nil
 }
 
@@ -100,6 +132,7 @@ func (r *SessionRepository) UpsertUser(
 func (r *SessionRepository) AuthenticateSession(
 	ctx context.Context, tokenHash []byte, now time.Time,
 ) (AuthenticatedSession, error) {
+	start := time.Now()
 	row, err := r.queries.AuthenticateSession(
 		ctx, db.AuthenticateSessionParams{
 			Now: pgtype.Timestamptz{
@@ -108,12 +141,25 @@ func (r *SessionRepository) AuthenticateSession(
 			TokenHash: tokenHash,
 		},
 	)
+	durationMS := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			logging.FromContext(ctx).Debug("db authenticate session missed",
+				"duration_ms", durationMS,
+			)
 			return AuthenticatedSession{}, ErrInvalidSession
 		}
+		logging.FromContext(ctx).Error("db authenticate session failed",
+			"duration_ms", durationMS,
+			"error", err,
+		)
 		return AuthenticatedSession{}, fmt.Errorf("authenticate session: %w", err)
 	}
+
+	logging.FromContext(ctx).Debug("db authenticate session matched",
+		"user_id", row.ID.String(),
+		"duration_ms", durationMS,
+	)
 
 	displayName := ""
 	if row.DisplayName.Valid {
@@ -135,9 +181,19 @@ func (r *SessionRepository) AuthenticateSession(
 func (r *SessionRepository) DeleteSession(
 	ctx context.Context, tokenHash []byte,
 ) error {
-	if err := r.queries.DeleteSession(ctx, tokenHash); err != nil {
+	start := time.Now()
+	err := r.queries.DeleteSession(ctx, tokenHash)
+	durationMS := float64(time.Since(start).Microseconds()) / 1000.0
+	if err != nil {
+		logging.FromContext(ctx).Error("db delete session failed",
+			"duration_ms", durationMS,
+			"error", err,
+		)
 		return fmt.Errorf("delete session: %w", err)
 	}
+	logging.FromContext(ctx).Debug("db delete session succeeded",
+		"duration_ms", durationMS,
+	)
 	return nil
 }
 

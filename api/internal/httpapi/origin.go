@@ -1,6 +1,10 @@
 package httpapi
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/subhayan-bhattacharya/events/api/internal/logging"
+)
 
 func requireOrigin(allowed string) func(http.Handler) http.Handler {
 	return originMiddleware(allowed, false, func(w http.ResponseWriter) {
@@ -30,9 +34,20 @@ func originMiddleware(
 			}
 			requestOriginHeader := r.Header.Get("Origin")
 			if requestOriginHeader == "" || requestOriginHeader != allowed {
+				logging.FromContext(r.Context()).Warn("origin check rejected",
+					"method", r.Method,
+					"path", r.URL.Path,
+					"origin_present", requestOriginHeader != "",
+					"origin", requestOriginHeader,
+					"expected_origin", allowed,
+				)
 				onReject(w)
 				return
 			}
+			logging.FromContext(r.Context()).Debug("origin check passed",
+				"method", r.Method,
+				"path", r.URL.Path,
+			)
 			next.ServeHTTP(w, r)
 		})
 	}

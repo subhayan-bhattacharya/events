@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/subhayan-bhattacharya/events/api/internal/auth"
+	"github.com/subhayan-bhattacharya/events/api/internal/logging"
 )
 
 const sessionCookieName = "__Host-session"
@@ -59,8 +60,13 @@ func sessionMiddleware(
 ) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			logger := logging.FromContext(r.Context())
 			cookie, err := r.Cookie(sessionCookieName)
 			if err != nil || cookie.Value == "" {
+				logger.Warn("authentication failed: missing session cookie",
+					"method", r.Method,
+					"path", r.URL.Path,
+				)
 				onError(w, http.StatusUnauthorized)
 				return
 			}
@@ -68,14 +74,28 @@ func sessionMiddleware(
 			session, err := authenticator.AuthenticateSession(r.Context(), cookie.Value)
 			if err != nil {
 				if errors.Is(err, auth.ErrInvalidSession) {
+					logger.Warn("authentication failed: invalid or expired session",
+						"method", r.Method,
+						"path", r.URL.Path,
+					)
 					onError(w, http.StatusUnauthorized)
 					return
 				}
+				logger.Error("authentication failed: backend error",
+					"method", r.Method,
+					"path", r.URL.Path,
+					"error", err,
+				)
 				onError(w, http.StatusInternalServerError)
 				return
 			}
 
-			ctx := context.WithValue(r.Context(), sessionContextKey{}, session)
+			ctx := logging.SetUserID(r.Context(), session.UserID.String())
+			ctx = context.WithValue(ctx, sessionContextKey{}, session)
+			logging.FromContext(ctx).Debug("session authenticated",
+				"time_zone", session.TimeZone,
+				"session_expires_at", session.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
+			)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

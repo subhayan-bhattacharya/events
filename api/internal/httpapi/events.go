@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/subhayan-bhattacharya/events/api/internal/auth"
 	"github.com/subhayan-bhattacharya/events/api/internal/event"
+	"github.com/subhayan-bhattacharya/events/api/internal/logging"
 )
 
 const dateFormat = "2006-01-02"
@@ -119,8 +120,10 @@ func newEventResponse(ev event.Event) EventResponse {
 func CreateEventHandler(svc EventService) http.Handler {
 	return http.HandlerFunc(
 		func(writer http.ResponseWriter, request *http.Request) {
+			logger := logging.FromContext(request.Context())
 			session, ok := SessionFromContext(request.Context())
 			if !ok {
+				logger.Error("create event: missing session in context")
 				writeError(
 					writer, http.StatusUnauthorized, "unauthorized",
 					"Authentication required.",
@@ -133,15 +136,18 @@ func CreateEventHandler(svc EventService) http.Handler {
 			}
 			input, fields := parseCreateEventInput(req, session)
 			if len(fields) > 0 {
+				logger.Warn("create event validation failed", "fields", fields)
 				writeValidationError(writer, fields)
 				return
 			}
 			createdEvent, err := svc.Create(request.Context(), input)
 			if err != nil {
 				if valErr, ok := errors.AsType[*event.ValidationError](err); ok {
+					logger.Warn("create event validation failed", "fields", valErr.Fields)
 					writeValidationError(writer, valErr.Fields)
 					return
 				}
+				logger.Error("create event failed", "error", err)
 				writeError(
 					writer, http.StatusInternalServerError,
 					"internal_error",
@@ -149,6 +155,12 @@ func CreateEventHandler(svc EventService) http.Handler {
 				)
 				return
 			}
+			logger.Info("event created",
+				"event_id", createdEvent.ID.String(),
+				"kind", string(createdEvent.Kind),
+				"status", string(createdEvent.Status),
+				"starts_on", createdEvent.StartsOn.Format(dateFormat),
+			)
 			writeJSON(
 				writer, http.StatusCreated,
 				newEventResponse(createdEvent),
@@ -162,8 +174,10 @@ func CreateEventHandler(svc EventService) http.Handler {
 func GetEventHandler(svc EventService) http.Handler {
 	return http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
+			logger := logging.FromContext(r.Context())
 			session, ok := SessionFromContext(r.Context())
 			if !ok {
+				logger.Error("get event: missing session in context")
 				writeError(
 					w, http.StatusUnauthorized, "unauthorized",
 					"Authentication required.",
@@ -171,8 +185,10 @@ func GetEventHandler(svc EventService) http.Handler {
 				return
 			}
 
-			id, err := uuid.Parse(r.PathValue("id"))
+			rawID := r.PathValue("id")
+			id, err := uuid.Parse(rawID)
 			if err != nil {
+				logger.Warn("get event: invalid event id", "raw_id", rawID)
 				writeError(
 					w, http.StatusNotFound, "not_found", "Event not found.",
 				)
@@ -182,11 +198,13 @@ func GetEventHandler(svc EventService) http.Handler {
 			ev, err := svc.Get(r.Context(), id, session.UserID)
 			if err != nil {
 				if errors.Is(err, event.ErrNotFound) {
+					logger.Warn("get event: not found", "event_id", id.String())
 					writeError(
 						w, http.StatusNotFound, "not_found", "Event not found.",
 					)
 					return
 				}
+				logger.Error("get event failed", "event_id", id.String(), "error", err)
 				writeError(
 					w, http.StatusInternalServerError, "internal_error",
 					"Internal server error.",
@@ -194,6 +212,11 @@ func GetEventHandler(svc EventService) http.Handler {
 				return
 			}
 
+			logger.Debug("event fetched",
+				"event_id", ev.ID.String(),
+				"kind", string(ev.Kind),
+				"status", string(ev.Status),
+			)
 			writeJSON(w, http.StatusOK, newEventResponse(ev))
 		},
 	)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/subhayan-bhattacharya/events/api/internal/logging"
 )
 
 // Repository is the persistence the Service needs. It is defined here, by the
@@ -135,6 +136,12 @@ func (s *Service) DevLogin(
 ) (TokenData, error) {
 	const issuer = "dev"
 	const subject = "local"
+	logger := logging.FromContext(ctx)
+	logger.Debug("starting dev login",
+		"issuer", issuer,
+		"subject", subject,
+		"time_zone", devUserDetails.TimeZone,
+	)
 	userDetailsIdentity := UserIdentity{
 		Issuer:      issuer,
 		Subject:     subject,
@@ -144,8 +151,10 @@ func (s *Service) DevLogin(
 	}
 	userID, err := s.repository.UpsertUser(ctx, userDetailsIdentity)
 	if err != nil {
+		logger.Error("dev login failed to upsert user", "error", err)
 		return TokenData{}, err
 	}
+	logger.Info("dev user upserted", "user_id", userID.String())
 	return s.CreateSession(ctx, userID)
 }
 
@@ -154,8 +163,11 @@ func (s *Service) DevLogin(
 func (s *Service) CreateSession(
 	ctx context.Context, userID uuid.UUID,
 ) (TokenData, error) {
+	logger := logging.FromContext(ctx)
+	logger.Debug("creating session", "user_id", userID.String())
 	tokenDetails, err := newTokenDetails(s.currentTime())
 	if err != nil {
+		logger.Error("failed to generate session token", "user_id", userID.String(), "error", err)
 		return tokenDetails, err
 	}
 	repositoryTokenDetails := TokenDetails{
@@ -165,8 +177,13 @@ func (s *Service) CreateSession(
 	}
 	err = s.repository.InsertSession(ctx, repositoryTokenDetails)
 	if err != nil {
+		logger.Error("failed to save session", "user_id", userID.String(), "error", err)
 		return TokenData{}, fmt.Errorf("save session: %w", err)
 	}
+	logger.Info("session created",
+		"user_id", userID.String(),
+		"expires_at", tokenDetails.Expiration.UTC().Format(time.RFC3339),
+	)
 	return tokenDetails, nil
 }
 
@@ -177,6 +194,7 @@ func (s *Service) AuthenticateSession(
 	ctx context.Context, rawToken string,
 ) (AuthenticatedSession, error) {
 	if rawToken == "" {
+		logging.FromContext(ctx).Debug("authenticate session skipped: empty token")
 		return AuthenticatedSession{}, ErrInvalidSession
 	}
 	return s.repository.AuthenticateSession(
@@ -188,10 +206,17 @@ func (s *Service) AuthenticateSession(
 // deleting the matching row. An empty token is a no-op and returns nil without
 // querying the repository. Deleting an already missing session is not an error.
 func (s *Service) Logout(ctx context.Context, rawToken string) error {
+	logger := logging.FromContext(ctx)
 	if rawToken == "" {
+		logger.Debug("logout skipped: empty token")
 		return nil
 	}
-	return s.repository.DeleteSession(ctx, hashSessionToken(rawToken))
+	if err := s.repository.DeleteSession(ctx, hashSessionToken(rawToken)); err != nil {
+		logger.Error("failed to revoke session", "error", err)
+		return err
+	}
+	logger.Info("session revoked")
+	return nil
 }
 
 var _ DevLoginService = (*Service)(nil)

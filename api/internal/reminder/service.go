@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/subhayan-bhattacharya/events/api/internal/event"
+	"github.com/subhayan-bhattacharya/events/api/internal/logging"
 )
 
 // CreateInput combines the authenticated user's details with the event,
@@ -69,9 +70,18 @@ func isValidTimezone(tz string) bool {
 // Create validates and saves a one-time reminder for an owned event and
 // an enabled, verified Telegram endpoint.
 func (s *Service) Create(ctx context.Context, input CreateInput) (Rule, error) {
+	logger := logging.FromContext(ctx)
 	if input.UserID == uuid.Nil {
+		logger.Error("create reminder service: missing user ID")
 		return Rule{}, fmt.Errorf("create rule: missing user ID")
 	}
+	logger.Debug("creating reminder rule",
+		"event_id", input.EventID.String(),
+		"endpoint_id", input.EndPointID.String(),
+		"frequency", string(input.Frequency),
+		"time_zone", input.TimeZone,
+		"first_fire_at", input.FirstFireAt.UTC().Format(time.RFC3339),
+	)
 	fields := map[string]string{}
 	if strings.TrimSpace(input.Name) == "" {
 		fields["name"] = "Enter a reminder name."
@@ -87,6 +97,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Rule, error) {
 	}
 	if input.TimeZone == "" {
 		if !isValidTimezone(input.UserTimeZone) {
+			logger.Error("create reminder service: invalid user time zone", "user_time_zone", input.UserTimeZone)
 			return Rule{}, fmt.Errorf("the user time zone is invalid")
 		}
 		input.TimeZone = input.UserTimeZone
@@ -104,6 +115,10 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Rule, error) {
 	}
 
 	if len(fields) > 0 {
+		logger.Debug("create reminder validation failed",
+			"event_id", input.EventID.String(),
+			"fields", fields,
+		)
 		return Rule{}, &ValidationError{Fields: fields}
 	}
 	eventStatus, err := s.repo.GetEventStatus(ctx, input.EventID, input.UserID)
@@ -111,6 +126,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Rule, error) {
 		return Rule{}, err
 	}
 	if eventStatus == string(event.StatusCancelled) {
+		logger.Debug("create reminder rejected: event is cancelled", "event_id", input.EventID.String())
 		return Rule{}, ErrConflict
 	}
 	endpoint, err := s.repo.GetEndPointByID(ctx, input.EndPointID, input.UserID)
@@ -126,6 +142,13 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Rule, error) {
 		fields["endpoint_id"] = "Verify the notification endpoint first."
 	}
 	if len(fields) > 0 {
+		logger.Debug("create reminder endpoint validation failed",
+			"event_id", input.EventID.String(),
+			"endpoint_id", input.EndPointID.String(),
+			"enabled", endpoint.Enabled,
+			"channel", string(endpoint.Channel),
+			"verified", endpoint.VerifiedAt != nil,
+		)
 		return Rule{}, &ValidationError{Fields: fields}
 	}
 
@@ -158,9 +181,15 @@ func (s *Service) Get(
 	ctx context.Context, eventID, ruleID,
 	userID uuid.UUID,
 ) (Rule, error) {
+	logger := logging.FromContext(ctx)
 	if ruleID == uuid.Nil || eventID == uuid.Nil || userID == uuid.Nil {
+		logger.Debug("get reminder service: nil id")
 		return Rule{}, ErrReminderNotFound
 	}
+	logger.Debug("getting reminder rule",
+		"event_id", eventID.String(),
+		"reminder_id", ruleID.String(),
+	)
 	return s.repo.GetRuleByID(ctx, eventID, ruleID, userID)
 }
 
@@ -171,9 +200,12 @@ func (s *Service) List(
 	ctx context.Context, eventID,
 	userID uuid.UUID,
 ) ([]Rule, error) {
+	logger := logging.FromContext(ctx)
 	if eventID == uuid.Nil || userID == uuid.Nil {
+		logger.Debug("list reminders service: nil id")
 		return nil, ErrEventNotFound
 	}
+	logger.Debug("listing reminder rules", "event_id", eventID.String())
 	if _, err := s.repo.GetEventStatus(ctx, eventID, userID); err != nil {
 		return nil, err
 	}
@@ -183,8 +215,14 @@ func (s *Service) List(
 // Cancel stops an owned reminder. Retries preserve the original stop time.
 // Completed reminders return ErrConflict.
 func (s *Service) Cancel(ctx context.Context, eventID, ruleID, userID uuid.UUID) (Rule, error) {
+	logger := logging.FromContext(ctx)
 	if eventID == uuid.Nil || ruleID == uuid.Nil || userID == uuid.Nil {
+		logger.Debug("cancel reminder service: nil id")
 		return Rule{}, ErrReminderNotFound
 	}
+	logger.Debug("cancelling reminder rule",
+		"event_id", eventID.String(),
+		"reminder_id", ruleID.String(),
+	)
 	return s.repo.CancelRule(ctx, eventID, ruleID, userID)
 }

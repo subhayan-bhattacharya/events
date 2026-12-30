@@ -6,6 +6,8 @@ import (
 	"io"
 	"mime"
 	"net/http"
+
+	"github.com/subhayan-bhattacharya/events/api/internal/logging"
 )
 
 const maxJSONBodyBytes = 64 << 10 // 64 KiB
@@ -52,8 +54,15 @@ func writeValidationError(w http.ResponseWriter, fields map[string]string) {
 // decodes a single JSON value into dst without unknown fields. When decoding
 // fails, it writes the appropriate JSON error response and returns false.
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	logger := logging.FromContext(r.Context())
+	contentType := r.Header.Get("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil || mediaType != "application/json" {
+		logger.Warn("json decode rejected: unsupported media type",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"content_type", contentType,
+		)
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json.")
 		return false
 	}
@@ -65,9 +74,19 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if err := dec.Decode(dst); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
+			logger.Warn("json decode rejected: request body too large",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"limit_bytes", maxJSONBodyBytes,
+			)
 			writeError(w, http.StatusRequestEntityTooLarge, "request_too_large", "Request body must not exceed 64 KiB.")
 			return false
 		}
+		logger.Warn("json decode rejected: invalid json",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"error", err,
+		)
 		writeError(w, http.StatusBadRequest, "invalid_json", "Request body must be valid JSON.")
 		return false
 	}
@@ -76,9 +95,18 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
+			logger.Warn("json decode rejected: request body too large",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"limit_bytes", maxJSONBodyBytes,
+			)
 			writeError(w, http.StatusRequestEntityTooLarge, "request_too_large", "Request body must not exceed 64 KiB.")
 			return false
 		}
+		logger.Warn("json decode rejected: trailing json data",
+			"method", r.Method,
+			"path", r.URL.Path,
+		)
 		writeError(w, http.StatusBadRequest, "invalid_json", "Request body must contain a single JSON value.")
 		return false
 	}

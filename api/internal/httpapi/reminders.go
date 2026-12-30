@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/subhayan-bhattacharya/events/api/internal/auth"
+	"github.com/subhayan-bhattacharya/events/api/internal/logging"
 	"github.com/subhayan-bhattacharya/events/api/internal/reminder"
 )
 
@@ -153,16 +154,20 @@ func CreateReminderHandler(svc ReminderService) http.Handler {
 			writer http.ResponseWriter,
 			request *http.Request,
 		) {
+			logger := logging.FromContext(request.Context())
 			session, ok := SessionFromContext(request.Context())
 			if !ok {
+				logger.Error("create reminder: missing session in context")
 				writeError(
 					writer, http.StatusUnauthorized, "unauthorized",
 					"Authentication required.",
 				)
 				return
 			}
-			eventID, err := uuid.Parse(request.PathValue("event_id"))
+			rawEventID := request.PathValue("event_id")
+			eventID, err := uuid.Parse(rawEventID)
 			if err != nil {
+				logger.Warn("create reminder: invalid event id", "raw_event_id", rawEventID)
 				writeError(
 					writer, http.StatusNotFound, "not_found",
 					"Invalid event id.",
@@ -175,29 +180,34 @@ func CreateReminderHandler(svc ReminderService) http.Handler {
 			}
 			input, fields := parseCreateReminderInput(req, session, eventID)
 			if len(fields) > 0 {
+				logger.Warn("create reminder validation failed", "event_id", eventID.String(), "fields", fields)
 				writeValidationError(writer, fields)
 				return
 			}
 			rule, err := svc.Create(request.Context(), input)
 			if err != nil {
 				if valErr, ok := errors.AsType[*reminder.ValidationError](err); ok {
+					logger.Warn("create reminder validation failed", "event_id", eventID.String(), "fields", valErr.Fields)
 					writeValidationError(writer, valErr.Fields)
 					return
 				}
 				switch {
 				case errors.Is(err, reminder.ErrEventNotFound), errors.Is(err, reminder.ErrEndpointNotFound):
+					logger.Warn("create reminder: target not found", "event_id", eventID.String(), "error", err)
 					writeError(
 						writer, http.StatusNotFound,
 						"not_found",
 						"Event or notification endpoint not found.",
 					)
 				case errors.Is(err, reminder.ErrConflict):
+					logger.Warn("create reminder: conflict", "event_id", eventID.String(), "error", err)
 					writeError(
 						writer, http.StatusConflict,
 						"conflict",
 						"Cannot create a reminder for a cancelled event.",
 					)
 				default:
+					logger.Error("create reminder failed", "event_id", eventID.String(), "error", err)
 					writeError(
 						writer, http.StatusInternalServerError,
 						"internal_error",
@@ -208,12 +218,25 @@ func CreateReminderHandler(svc ReminderService) http.Handler {
 			}
 			response, err := newReminderResponse(rule)
 			if err != nil {
+				logger.Error("create reminder: response mapping failed",
+					"event_id", eventID.String(),
+					"reminder_id", rule.ID.String(),
+					"error", err,
+				)
 				writeError(
 					writer, http.StatusInternalServerError,
 					"internal_error", "Internal server error.",
 				)
 				return
 			}
+			logger.Info("reminder created",
+				"event_id", eventID.String(),
+				"reminder_id", rule.ID.String(),
+				"endpoint_id", response.EndpointID.String(),
+				"frequency", string(rule.Frequency),
+				"status", string(rule.Status),
+				"first_fire_at", response.FirstFireAt,
+			)
 			writer.Header().Set(
 				"Location",
 				fmt.Sprintf("/api/events/%s/reminders/%s", eventID, rule.ID),
@@ -234,8 +257,10 @@ func GetReminderHandler(svc ReminderService) http.Handler {
 			writer http.ResponseWriter,
 			request *http.Request,
 		) {
+			logger := logging.FromContext(request.Context())
 			session, ok := SessionFromContext(request.Context())
 			if !ok {
+				logger.Error("get reminder: missing session in context")
 				writeError(
 					writer, http.StatusUnauthorized, "unauthorized",
 					"Authentication required.",
@@ -243,9 +268,15 @@ func GetReminderHandler(svc ReminderService) http.Handler {
 				return
 			}
 
-			eventID, eventErr := uuid.Parse(request.PathValue("event_id"))
-			ruleID, ruleErr := uuid.Parse(request.PathValue("id"))
+			rawEventID := request.PathValue("event_id")
+			rawRuleID := request.PathValue("id")
+			eventID, eventErr := uuid.Parse(rawEventID)
+			ruleID, ruleErr := uuid.Parse(rawRuleID)
 			if eventErr != nil || ruleErr != nil {
+				logger.Warn("get reminder: invalid path id",
+					"raw_event_id", rawEventID,
+					"raw_reminder_id", rawRuleID,
+				)
 				writeError(
 					writer, http.StatusNotFound, "not_found",
 					"Reminder not found.",
@@ -256,12 +287,21 @@ func GetReminderHandler(svc ReminderService) http.Handler {
 			rule, err := svc.Get(request.Context(), eventID, ruleID, session.UserID)
 			if err != nil {
 				if errors.Is(err, reminder.ErrReminderNotFound) {
+					logger.Warn("get reminder: not found",
+						"event_id", eventID.String(),
+						"reminder_id", ruleID.String(),
+					)
 					writeError(
 						writer, http.StatusNotFound, "not_found",
 						"Reminder not found.",
 					)
 					return
 				}
+				logger.Error("get reminder failed",
+					"event_id", eventID.String(),
+					"reminder_id", ruleID.String(),
+					"error", err,
+				)
 				writeError(
 					writer, http.StatusInternalServerError, "internal_error",
 					"Internal server error.",
@@ -271,12 +311,22 @@ func GetReminderHandler(svc ReminderService) http.Handler {
 
 			response, err := newReminderResponse(rule)
 			if err != nil {
+				logger.Error("get reminder: response mapping failed",
+					"event_id", eventID.String(),
+					"reminder_id", ruleID.String(),
+					"error", err,
+				)
 				writeError(
 					writer, http.StatusInternalServerError,
 					"internal_error", "Internal server error.",
 				)
 				return
 			}
+			logger.Debug("reminder fetched",
+				"event_id", eventID.String(),
+				"reminder_id", ruleID.String(),
+				"status", string(rule.Status),
+			)
 			writeJSON(writer, http.StatusOK, response)
 		},
 	)
@@ -285,14 +335,18 @@ func GetReminderHandler(svc ReminderService) http.Handler {
 // ListRemindersHandler handles GET /api/events/{event_id}/reminders.
 func ListRemindersHandler(svc ReminderService) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		logger := logging.FromContext(r.Context())
 		session, ok := SessionFromContext(r.Context())
 		if !ok {
+			logger.Error("list reminders: missing session in context")
 			writeError(w, http.StatusUnauthorized, "unauthorized", "Authentication required.")
 			return
 		}
 
-		eventID, err := uuid.Parse(r.PathValue("event_id"))
+		rawEventID := r.PathValue("event_id")
+		eventID, err := uuid.Parse(rawEventID)
 		if err != nil {
+			logger.Warn("list reminders: invalid event id", "raw_event_id", rawEventID)
 			writeError(w, http.StatusNotFound, "not_found", "Event not found.")
 			return
 		}
@@ -300,9 +354,11 @@ func ListRemindersHandler(svc ReminderService) http.Handler {
 		rules, err := svc.List(r.Context(), eventID, session.UserID)
 		if err != nil {
 			if errors.Is(err, reminder.ErrEventNotFound) {
+				logger.Warn("list reminders: event not found", "event_id", eventID.String())
 				writeError(w, http.StatusNotFound, "not_found", "Event not found.")
 				return
 			}
+			logger.Error("list reminders failed", "event_id", eventID.String(), "error", err)
 			writeError(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 			return
 		}
@@ -311,11 +367,20 @@ func ListRemindersHandler(svc ReminderService) http.Handler {
 		for _, rule := range rules {
 			item, err := newReminderResponse(rule)
 			if err != nil {
+				logger.Error("list reminders: response mapping failed",
+					"event_id", eventID.String(),
+					"reminder_id", rule.ID.String(),
+					"error", err,
+				)
 				writeError(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 				return
 			}
 			items = append(items, item)
 		}
+		logger.Debug("reminders listed",
+			"event_id", eventID.String(),
+			"count", len(items),
+		)
 		writeJSON(w, http.StatusOK, listRemindersResponse{Items: items})
 	})
 }
@@ -323,15 +388,23 @@ func ListRemindersHandler(svc ReminderService) http.Handler {
 // CancelReminderHandler handles PATCH /api/events/{event_id}/reminders/{id}.
 func CancelReminderHandler(svc ReminderService) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		logger := logging.FromContext(r.Context())
 		session, ok := SessionFromContext(r.Context())
 		if !ok {
+			logger.Error("cancel reminder: missing session in context")
 			writeError(w, http.StatusUnauthorized, "unauthorized", "Authentication required.")
 			return
 		}
 
-		eventID, eventErr := uuid.Parse(r.PathValue("event_id"))
-		ruleID, ruleErr := uuid.Parse(r.PathValue("id"))
+		rawEventID := r.PathValue("event_id")
+		rawRuleID := r.PathValue("id")
+		eventID, eventErr := uuid.Parse(rawEventID)
+		ruleID, ruleErr := uuid.Parse(rawRuleID)
 		if eventErr != nil || ruleErr != nil {
+			logger.Warn("cancel reminder: invalid path id",
+				"raw_event_id", rawEventID,
+				"raw_reminder_id", rawRuleID,
+			)
 			writeError(w, http.StatusNotFound, "not_found", "Reminder not found.")
 			return
 		}
@@ -341,7 +414,13 @@ func CancelReminderHandler(svc ReminderService) http.Handler {
 			return
 		}
 		if req.Status != reminder.StatusCancelled {
-			writeValidationError(w, map[string]string{"status": "Status must be CANCELLED."})
+			fields := map[string]string{"status": "Status must be CANCELLED."}
+			logger.Warn("cancel reminder validation failed",
+				"event_id", eventID.String(),
+				"reminder_id", ruleID.String(),
+				"fields", fields,
+			)
+			writeValidationError(w, fields)
 			return
 		}
 
@@ -349,10 +428,23 @@ func CancelReminderHandler(svc ReminderService) http.Handler {
 		if err != nil {
 			switch {
 			case errors.Is(err, reminder.ErrReminderNotFound):
+				logger.Warn("cancel reminder: not found",
+					"event_id", eventID.String(),
+					"reminder_id", ruleID.String(),
+				)
 				writeError(w, http.StatusNotFound, "not_found", "Reminder not found.")
 			case errors.Is(err, reminder.ErrConflict):
+				logger.Warn("cancel reminder: conflict",
+					"event_id", eventID.String(),
+					"reminder_id", ruleID.String(),
+				)
 				writeError(w, http.StatusConflict, "conflict", "Cannot cancel a completed reminder.")
 			default:
+				logger.Error("cancel reminder failed",
+					"event_id", eventID.String(),
+					"reminder_id", ruleID.String(),
+					"error", err,
+				)
 				writeError(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 			}
 			return
@@ -360,9 +452,23 @@ func CancelReminderHandler(svc ReminderService) http.Handler {
 
 		response, err := newReminderResponse(rule)
 		if err != nil {
+			logger.Error("cancel reminder: response mapping failed",
+				"event_id", eventID.String(),
+				"reminder_id", ruleID.String(),
+				"error", err,
+			)
 			writeError(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 			return
 		}
+		attrs := []any{
+			"event_id", eventID.String(),
+			"reminder_id", ruleID.String(),
+			"status", string(rule.Status),
+		}
+		if response.StoppedAt != nil {
+			attrs = append(attrs, "stopped_at", *response.StoppedAt)
+		}
+		logger.Info("reminder cancelled", attrs...)
 		writeJSON(w, http.StatusOK, response)
 	})
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/subhayan-bhattacharya/events/api/internal/logging"
 )
 
 // ValidationError reports one or more field-level validation failures keyed by
@@ -47,9 +48,17 @@ func NewService(repo Repository) *Service {
 func (s *Service) Create(
 	ctx context.Context, input CreateInput,
 ) (Event, error) {
+	logger := logging.FromContext(ctx)
 	if input.UserID == uuid.Nil {
+		logger.Error("create event service: missing user ID")
 		return Event{}, fmt.Errorf("create event: missing user ID")
 	}
+	logger.Debug("creating event",
+		"kind", string(input.Kind),
+		"status", string(input.Status),
+		"has_ends_on", input.EndsOn != nil,
+		"has_starts_at", input.StartsAt != nil,
+	)
 
 	fields := make(map[string]string)
 
@@ -92,10 +101,15 @@ func (s *Service) Create(
 	var timeZone *string
 	if input.StartsAt != nil {
 		if input.UserTimeZone == "" {
+			logger.Error("create event service: missing user time zone")
 			return Event{}, fmt.Errorf("create event: missing user time zone")
 		}
 		loc, err := time.LoadLocation(input.UserTimeZone)
 		if err != nil {
+			logger.Error("create event service: invalid user time zone",
+				"time_zone", input.UserTimeZone,
+				"error", err,
+			)
 			return Event{}, fmt.Errorf("load user time zone %q: %w", input.UserTimeZone, err)
 		}
 		local := input.StartsAt.In(loc)
@@ -109,6 +123,7 @@ func (s *Service) Create(
 	}
 
 	if len(fields) > 0 {
+		logger.Debug("create event validation failed", "fields", fields)
 		return Event{}, &ValidationError{Fields: fields}
 	}
 
@@ -132,14 +147,21 @@ func (s *Service) Create(
 func (s *Service) Get(
 	ctx context.Context, id, userID uuid.UUID,
 ) (Event, error) {
+	logger := logging.FromContext(ctx)
 	if id == uuid.Nil || userID == uuid.Nil {
+		logger.Debug("get event service: nil id or user id")
 		return Event{}, ErrNotFound
 	}
+	logger.Debug("getting event", "event_id", id.String())
 	ev, err := s.repo.GetEventByID(ctx, id, userID)
 	if err != nil {
 		return Event{}, err
 	}
 	if !isSupportedKind(ev.Kind) {
+		logger.Debug("get event service: unsupported event kind hidden",
+			"event_id", id.String(),
+			"kind", string(ev.Kind),
+		)
 		return Event{}, ErrNotFound
 	}
 	return ev, nil
