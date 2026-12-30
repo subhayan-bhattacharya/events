@@ -55,6 +55,7 @@ Docker must be running for verification. Plain-language explanations preferred.
 - [Chunk 2: Basic events](issues/07-basic-events.md): `00002_life_events.sql` migration (`event_kind`, `event_status`, `life_events`), `sqlc` queries, `internal/event` repository & service (`GENERAL`/`MILESTONE`, `starts_at` local-date check in `users.time_zone`, `user_id` scoping), `POST /api/events` (`RequireJSONOrigin` + `RequireJSONSession`) and `GET /api/events/{id}` (`RequireJSONSession`) in `internal/httpapi` & `cmd/api`; full unit and Docker/PostgreSQL 17 integration suite verified.
 - [Reminders API shape](issues/08-reminders-api-shape.md): nested routes under `/api/events/{event_id}/reminders/{id}`, flat `snake_case` JSON (`first_fire_at`, optional `time_zone`, `frequency`, `interval`, `ends_at`/`max_occurrences`), lifecycle via `PATCH` `status` (`ACTIVE`/`PAUSED`/`CANCELLED` for stop) + `DELETE`, and immediate `next_fire_at` recomputation on schedule edits or past-due resume.
 - Post-Telegram priority reorder (2026-12-29): after 12 and 13, build order is **19 (Google login) → 20 (Event management) → 17 (Purchases) → 14–16 (Trackers) → 22 (Vacations)**, then **18 (Tags & attachment links)** and **21 (Recurring reminders)**. Ticket 17 was narrowed to purchases and vacations split out to ticket 22.
+- Frontend brought into scope (2026-12-29): React + Vite + TypeScript in `web/`, served behind the same origin as `/api` (D30/D31). Starts right after ticket 09 for creating events and scheduling reminders. **Agent writes all frontend code; user does manual testing only.** (Backend chunk tickets in this map remain user-written.)
 
 ## Not yet specified
 
@@ -72,4 +73,4 @@ Docker must be running for verification. Plain-language explanations preferred.
 
 ## Out of scope
 
-- Frontend app (framework undecided, D3): a separate effort.
+- None currently (the React + Vite + TypeScript frontend in `web/` was brought into scope on 2026-12-29, starting after ticket 09).

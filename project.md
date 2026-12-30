@@ -17,7 +17,7 @@ The system treats events as historical facts rather than storing only the latest
 
 The Go backend provides a PostgreSQL-backed health check and dev login with server-side sessions. [Current architecture and data flow](docs/architecture.md).
 
-The frontend is a separate future application; its framework has not been selected.
+The frontend will live in `web/` using React, Vite, and TypeScript, served behind the same origin as `/api` (Vite dev proxy in local dev; Go static serving or Traefik in production). Work starts right after ticket 09 so events and reminders can be scheduled from the UI. The agent owns frontend implementation; the user does manual testing.
 
 ## Technology and architecture
 
@@ -64,7 +64,6 @@ Integration tests start an isolated PostgreSQL container rather than using the d
 
 ## Open decisions
 
-- frontend framework and implementation
 - whether tags, attachments, and reminders carry over when an event changes type by delete-and-recreate
 - observability, production configuration, backups, CI/CD, and final Kubernetes deployment details
 
