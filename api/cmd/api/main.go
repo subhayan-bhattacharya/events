@@ -14,6 +14,7 @@ import (
 	"github.com/subhayan-bhattacharya/events/api/internal/event"
 	"github.com/subhayan-bhattacharya/events/api/internal/httpapi"
 	"github.com/subhayan-bhattacharya/events/api/internal/postgres"
+	"github.com/subhayan-bhattacharya/events/api/internal/reminder"
 )
 
 type HealthResponse struct {
@@ -66,6 +67,41 @@ func registerEventRoutes(
 	)
 }
 
+func registerReminderRoutes(
+	mux *http.ServeMux,
+	authenticator httpapi.SessionAuthenticator,
+	reminderService httpapi.ReminderService,
+) {
+	mux.Handle(
+		"GET /api/events/{event_id}/reminders",
+		httpapi.RequireJSONSession(authenticator)(
+			httpapi.ListRemindersHandler(reminderService),
+		),
+	)
+	mux.Handle(
+		"GET /api/events/{event_id}/reminders/{id}",
+		httpapi.RequireJSONSession(authenticator)(
+			httpapi.GetReminderHandler(reminderService),
+		),
+	)
+	mux.Handle(
+		"POST /api/events/{event_id}/reminders",
+		httpapi.RequireJSONOrigin(allowedOrigin)(
+			httpapi.RequireJSONSession(authenticator)(
+				httpapi.CreateReminderHandler(reminderService),
+			),
+		),
+	)
+	mux.Handle(
+		"PATCH /api/events/{event_id}/reminders/{id}",
+		httpapi.RequireJSONOrigin(allowedOrigin)(
+			httpapi.RequireJSONSession(authenticator)(
+				httpapi.CancelReminderHandler(reminderService),
+			),
+		),
+	)
+}
+
 func healthHandler(
 	pool Pinger,
 ) http.HandlerFunc {
@@ -109,6 +145,10 @@ func main() {
 	eventRepo := event.NewLifeEventRepository(queries)
 	eventService := event.NewService(eventRepo)
 	registerEventRoutes(mux, authService, eventService)
+
+	reminderRepo := reminder.NewPostgresRepository(pool)
+	reminderService := reminder.NewService(reminderRepo)
+	registerReminderRoutes(mux, authService, reminderService)
 
 	// 3. Define the server configuration
 	server := &http.Server{
